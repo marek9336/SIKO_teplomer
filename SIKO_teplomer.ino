@@ -36,6 +36,12 @@
 #include <ETH.h>
 #include <NetworkClientSecure.h>
 typedef NetworkClientSecure SecureClient;
+// Na ESP32-P4-ETH vede USB-C přes převodník CH343 na UART0. Kdyby bylo v IDE zapnuté
+// „USB CDC On Boot“ (výchozí v jádře 4.x), šel by Serial do nezapojeného USB-JTAG -> vynutit UART0.
+#if ARDUINO_USB_CDC_ON_BOOT
+#undef Serial
+#define Serial Serial0
+#endif
 #else
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -1486,6 +1492,7 @@ void setup() {
         }
       } else if (upload.status == UPLOAD_FILE_WRITE) {
         if (otaHandle == 0 || otaTargetPart == NULL) {
+          if (otaLastError.length() > 0) return;  // upload už byl odmítnut, zbytek dat jen zahodit
           otaLastError = "OTA write before begin";
           otaLastErrorCode = (int)ESP_FAIL;
           otaLastSuccess = false;
@@ -1536,8 +1543,10 @@ void setup() {
       } else if (upload.status == UPLOAD_FILE_END) {
         otaUploadEnded = true;
         if (otaHandle == 0 || otaTargetPart == NULL) {
-          otaLastError = "OTA end without valid handle";
-          otaLastErrorCode = (int)ESP_FAIL;
+          if (otaLastError.length() == 0) {  // nepřepisovat konkrétní důvod (jiný čip, špatná hlavička)
+            otaLastError = "OTA end without valid handle";
+            otaLastErrorCode = (int)ESP_FAIL;
+          }
           otaLastSuccess = false;
         } else {
           esp_err_t err = esp_ota_end(otaHandle);

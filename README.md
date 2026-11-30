@@ -51,9 +51,15 @@ Piny jde přepsat v `secrets.h` (`DHT_PIN`, `THERMISTOR_PIN`).
 1. **Boards Manager** → „esp32 by Espressif Systems“ – pro ESP32-P4 je potřeba **verze 3.3 nebo novější**.
 2. **Library Manager**: `ArduinoJson` (verze 6.x), pro C3 navíc `OneWire` a `DallasTemperature`.
 3. Deska:
-   - ESP32-C3: *ESP32C3 Dev Module*
-   - ESP32-P4-ETH: *ESP32P4 Dev Module*, Partition Scheme s OTA (např. *Minimal SPIFFS (1.9MB APP with OTA)*)
-4. První nahrání přes USB-C. Další už přes `/settings` → OTA (`Sketch > Export Compiled Binary`).
+   - **ESP32-C3**: *ESP32C3 Dev Module*. Pozor: s jádrem 4.x zabírá firmware ~99 % výchozího oddílu (1,25 MB);
+     pro jistotu překládejte C3 s jádrem **3.3.x** (stejné jako dosavadní 1.0.x, ~1,21 MB).
+   - **ESP32-P4-ETH**: *ESP32P4 Dev Module* a v menu Tools:
+     - *Partition Scheme*: **Minimal SPIFFS (1.9MB APP with OTA)**
+     - *Chip Variant*: podle revize čipu. Desky s ROM `esp32p4-eco2` (první řádek po resetu v sériové konzoli)
+       potřebují **Before v3.00**, novější **v3.00 or newer**. Špatná volba = bootloop „Illegal instruction“.
+     - *USB CDC On Boot* je jedno – firmware na P4 posílá výpisy vždy na UART0 (USB-C přes CH343).
+4. První nahrání přes USB-C (port CH343, 115200 Bd). Další už přes `/settings` → OTA
+   (`Sketch > Export Compiled Binary`). Binárku pro jiný čip zařízení odmítne.
 
 ## 🔧 API přehled
 - `GET /api/temp` – teplota (+ `humidity` u DHT11)
