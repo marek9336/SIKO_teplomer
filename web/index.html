@@ -1,0 +1,230 @@
+<!DOCTYPE HTML><html><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teploměr</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='50' font-size='50'%3E%F0%9F%90%A5%3C/text%3E%3C/svg%3E">
+<style>
+  :root { --bg:#1e1e1e; --fg:#f0f0f0; --accent:#00d1b2; --muted:#ddd; --scale:1; }
+  body { background:var(--bg); color:var(--fg); font-family:Arial, sans-serif; text-align:center; margin:0; padding:0; font-size:calc(1.8em * var(--scale)); }
+  h1 { margin:20px 0 6px; font-size:2em; font-weight:bold; }
+  h1 a { text-decoration:none; }
+  #temperature { font-size:2.5em; color:var(--accent); }
+  #meme { max-width:100%; max-height:calc(100vh - 520px); margin-top:10px; border-radius:10px; }
+  .small { margin:8px 0; font-size:0.9em; color:var(--muted); }
+  #countdownEvents { white-space:pre-line; }
+  [data-c] { display:none; }
+</style>
+<style id="customCss"></style>
+</head><body>
+<h1><span id="title">Teploměr</span> <a href='/settings' id="titleIcon">🐥</a></h1>
+<div id="customTop" data-c="customTop"></div>
+<div id="stardate" data-c="stardate"></div>
+<div id="clock" data-c="clock"></div>
+<div id="internetTime" data-c="beats"></div>
+<div id="lunchBeats" data-c="lunchBeats"></div>
+<div id="obed" data-c="lunch"></div>
+<div data-c="temp">Teplota: <span id="temperature">--</span> °C</div>
+<div id="humidityRow" data-c="humidity">Vlhkost: <span id="humidity">--</span> %</div>
+<div id="delta" class="small" data-c="delta">Δ poslední hodina: -- °C</div>
+<img id="meme" src="" alt="" data-c="meme">
+<div id="btc" class="small" data-c="btc">₿TC: <span id="btc_usd">--</span> USD <br> <span id="btc_czk">--</span> CZK</div>
+<div id="citace" class="small" data-c="citace">„…načítám citaci…“</div>
+<div id="countdownEvents" class="small" data-c="odpocty">🗓️ Načítám události…</div>
+<div id="customBottom" data-c="customBottom"></div>
+
+<script>
+// ---- Konfigurace vzhledu: výchozí hodnoty, přepíše je /api/ui ----
+let UI = {
+  title: "IT teploměr", titleIcon: "🐥",
+  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0 },
+  lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
+  beatsLabel: "Internetový čas", countdownCount: 3,
+  fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
+};
+const $ = id => document.getElementById(id);
+const on = k => !!(UI.show && UI.show[k]);
+let LAST = {};  // poslední hodnoty pro vlastní komponenty (data-v="temperature" apod.)
+
+function bindValues() {
+  document.querySelectorAll("[data-v]").forEach(el => {
+    const v = LAST[el.getAttribute("data-v")];
+    if (v !== undefined) el.textContent = v;
+  });
+}
+
+function injectHtml(target, html) {
+  // vložit HTML a spustit případné <script> (vlastní komponenty, edituje jen admin)
+  target.innerHTML = html || "";
+  target.querySelectorAll("script").forEach(old => {
+    const s = document.createElement("script");
+    for (const a of old.attributes) s.setAttribute(a.name, a.value);
+    s.textContent = old.textContent;
+    old.replaceWith(s);
+  });
+}
+
+function applyUi(data) {
+  if (data && data.cfg) {
+    const c = data.cfg;
+    for (const k in c) if (k !== "show") UI[k] = c[k];
+    if (c.show) for (const k in c.show) UI.show[k] = c.show[k];
+  }
+  const r = document.documentElement.style;
+  r.setProperty("--bg", UI.bg); r.setProperty("--fg", UI.fg); r.setProperty("--accent", UI.accent);
+  r.setProperty("--scale", (Number(UI.fontScale) || 100) / 100);
+  $("title").textContent = UI.title;
+  $("titleIcon").textContent = UI.titleIcon || "⚙️";
+  document.querySelectorAll("[data-c]").forEach(el => {
+    el.style.display = on(el.getAttribute("data-c")) ? (el.tagName === "IMG" ? "inline" : "block") : "none";
+  });
+  if (data) {
+    $("customCss").textContent = data.css || "";
+    if (on("customTop")) injectHtml($("customTop"), data.htop);
+    if (on("customBottom")) injectHtml($("customBottom"), data.hbot);
+  }
+}
+
+// ---- Čas, beaty, oběd (počítá prohlížeč; vypnuté se nepočítají) ----
+function lunchParts() {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(UI.lunchTime || "11:40");
+  return m ? [Number(m[1]), Number(m[2])] : [11, 40];
+}
+function toBeats(d) {
+  const utc = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+  return Math.floor(((utc + 1) * 1000) / 24) % 1000;
+}
+function nextLunchTarget(now) {
+  const [h, m] = lunchParts();
+  let t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
+  if (now >= t) t = new Date(t.getTime() + 24 * 3600 * 1000);
+  if (UI.lunchWeekdays) while (t.getDay() === 0 || t.getDay() === 6) t = new Date(t.getTime() + 24 * 3600 * 1000);
+  return t;
+}
+function fmtHMS(ms) {
+  if (ms <= 0) return "00:00:00";
+  const s = Math.floor(ms / 1000);
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map(x => String(x).padStart(2, "0")).join(":");
+}
+function fmtDHMS(ms) {
+  if (ms <= 0) return "00:00:00";
+  const s = Math.floor(ms / 1000), days = Math.floor(s / 86400);
+  const hms = fmtHMS((s % 86400) * 1000);
+  if (days > 0) return `${days} ${days === 1 ? "den" : (days <= 4 ? "dny" : "dní")} ${hms}`;
+  return hms;
+}
+function tick() {
+  const now = new Date();
+  LAST.clock = now.toLocaleString("cs-CZ");
+  if (on("clock")) $("clock").textContent = LAST.clock;
+  if (on("stardate")) $("stardate").textContent = "Hvězdné datum: " + ((now.getFullYear() - 2000) * 1000 + now.getMonth() * 83 + now.getDate());
+  if (on("beats")) $("internetTime").textContent = UI.beatsLabel + ": " + String(toBeats(now)).padStart(3, "0") + " beatů";
+  if (on("lunchBeats") || on("lunch")) {
+    const t = nextLunchTarget(now);
+    if (on("lunchBeats")) $("lunchBeats").textContent = "Oběd je ve " + toBeats(t) + " beatech";
+    if (on("lunch")) $("obed").textContent = UI.lunchLabel + ": " + fmtHMS(t - now);
+  }
+  if (on("odpocty")) renderCountdowns();
+  bindValues();
+}
+
+// ---- Data z ESP ----
+async function updateData() {
+  try {
+    const t = await fetch("/api/temp").then(r => r.json());
+    const temp = (t.temperature !== undefined && t.temperature > -100) ? Number(t.temperature) : NaN;
+    LAST.temperature = isNaN(temp) ? "--" : temp.toFixed(1);
+    $("temperature").textContent = LAST.temperature;
+    document.title = UI.title + " - " + LAST.temperature + "°C";
+    const d = (t.delta1h !== undefined && t.delta1h !== null && !isNaN(t.delta1h)) ? Number(t.delta1h) : NaN;
+    LAST.delta = isNaN(d) ? "--" : ((d > 0 ? "+" : "") + d.toFixed(1));
+    if (on("delta")) $("delta").textContent = "Δ poslední hodina: " + LAST.delta + " °C";
+    const hasHum = (t.humidity !== undefined);
+    $("humidityRow").style.display = (hasHum && on("humidity")) ? "block" : "none";
+    if (hasHum) {
+      const h = (t.humidity === null) ? NaN : Number(t.humidity);
+      LAST.humidity = isNaN(h) ? "--" : h.toFixed(0);
+      $("humidity").textContent = LAST.humidity;
+    }
+    if (on("meme")) {
+      const m = await fetch("/api/meme").then(r => r.json());
+      if ($("meme").src !== m.meme) $("meme").src = m.meme;
+    }
+    bindValues();
+  } catch (e) { document.title = UI.title + " - --°C"; console.error(e); }
+}
+async function updateBTC() {
+  try {
+    const p = await fetch("/api/btc").then(r => r.json());
+    if (p && p.usd && p.czk) {
+      $("btc_usd").textContent = Number(p.usd).toLocaleString("en-US", { maximumFractionDigits: 0 });
+      $("btc_czk").textContent = Number(p.czk).toLocaleString("cs-CZ", { maximumFractionDigits: 0 });
+    }
+  } catch (e) { console.error(e); }
+}
+async function updateCitace() {
+  try {
+    const res = await fetch("/api/citace").then(r => r.json());
+    if (res && res.quote) $("citace").textContent = "„" + res.quote + "“";
+  } catch (e) { console.error(e); }
+}
+
+// ---- Odpočty: start (ISO), repeat:"yearly", easter:<posun dní od Velikonoční neděle> ----
+let countdownList = [];
+function easterSunday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+function parseStartMs(item) {
+  const keys = ["start", "start_utc", "startISO", "datetime", "time", "iso", "ts", "epoch"];
+  let v; for (const k of keys) if (item[k] !== undefined) { v = item[k]; break; }
+  if (v === undefined) return NaN;
+  if (typeof v === "number") return v > 1e12 ? v : v * 1000;
+  const d = new Date(v); if (!isNaN(d.getTime())) return d.getTime();
+  const n = Number(v); return isNaN(n) ? NaN : (n > 1e12 ? n : n * 1000);
+}
+function nextOccurrenceMs(item, nowMs) {
+  const now = new Date(nowMs);
+  if (item.easter !== undefined) {
+    for (let y = now.getFullYear(); y <= now.getFullYear() + 1; y++) {
+      const e = easterSunday(y); e.setDate(e.getDate() + Number(item.easter));
+      if (e.getTime() > nowMs) return e.getTime();
+    }
+    return NaN;
+  }
+  const s = parseStartMs(item);
+  if (isNaN(s) || item.repeat !== "yearly" || s > nowMs) return s;
+  const d = new Date(s);
+  for (let y = now.getFullYear(); y <= now.getFullYear() + 1; y++) {
+    const t = new Date(y, d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), 0, 0).getTime();
+    if (t > nowMs) return t;
+  }
+  return NaN;
+}
+function renderCountdowns() {
+  const el = $("countdownEvents");
+  const now = Date.now();
+  const up = countdownList.map(it => ({ it, s: nextOccurrenceMs(it, now) }))
+    .filter(e => !isNaN(e.s) && e.s > now).sort((a, b) => a.s - b.s)
+    .slice(0, Math.max(1, Number(UI.countdownCount) || 3));
+  if (!up.length) { el.textContent = "🗓️ Žádná příští událost"; return; }
+  el.textContent = up.map((e, i) => `${i === 0 ? "⏳" : "➡️"} ${e.it.title || "Událost"}: ${fmtDHMS(e.s - now)}`).join("\n");
+}
+async function loadCountdowns() {
+  try {
+    const data = await fetch("/api/odpocty?ts=" + Date.now()).then(r => r.json());
+    countdownList = Array.isArray(data) ? data : (data && Array.isArray(data.events) ? data.events : []);
+  } catch (e) { console.error("odpocty:", e); }
+}
+
+// ---- Start: nejdřív načíst vzhled, pak spustit jen zapnuté části ----
+(async () => {
+  try { applyUi(await fetch("/api/ui").then(r => r.json())); } catch (e) { applyUi(null); }
+  tick(); setInterval(tick, 1000);
+  updateData(); setInterval(updateData, 5000);
+  if (on("btc")) { updateBTC(); setInterval(updateBTC, 3600000); }
+  if (on("citace")) { updateCitace(); setInterval(updateCitace, 3600000); }
+  if (on("odpocty")) { await loadCountdowns(); setInterval(loadCountdowns, 3600000); }
+})();
+</script></body></html>

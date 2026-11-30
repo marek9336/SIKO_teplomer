@@ -1,0 +1,18 @@
+{
+  "boards": {
+    "esp32p4-rev1": {
+      "version": "1.2.0",
+      "url": "teplomer-esp32p4-rev1-1.2.0.bin",
+      "size": 1005104,
+      "sha256": "a72a907966ecf8b91074ad4bf8b8bcf90a47a51de10082a61cb08f725c020111"
+    },
+    "esp32p4": {
+      "version": "1.2.0",
+      "url": "teplomer-esp32p4-1.2.0.bin",
+      "size": 996736,
+      "sha256": "462863806e0ca6f668d06c4a2ef6f62aa1ee5b3933b80ba090f53e788860e59e"
+    }
+  },
+  "latest": "1.2.0",
+  "notes": "Vzhled stránky v nastavení, automatické aktualizace, záloha nastavení, ESP32-P4-ETH + DHT11"
+}

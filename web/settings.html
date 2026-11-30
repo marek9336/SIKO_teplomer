@@ -1,0 +1,626 @@
+<!DOCTYPE html><html><head><meta charset='UTF-8'><title>Nastavení</title>
+<style>
+  body { background:#161616; color:#fff; font-family:Segoe UI,Arial,sans-serif; margin:0; padding:16px; }
+  .wrap { max-width:760px; margin:0 auto; }
+  .card { background:#222; border:1px solid #343434; border-radius:12px; padding:14px; margin:12px 0; }
+  .title { font-size:1.3em; margin:0 0 8px; color:#ffd700; }
+  .version { font-size:0.95em; color:#cfcfcf; margin-bottom:8px; }
+  .row { display:block; margin:8px 0; }
+  label { display:block; margin-bottom:4px; color:#ddd; }
+  input, select, button { font-size:1em; padding:8px; margin:4px 0; border-radius:8px; border:1px solid #444; background:#111; color:#fff; }
+  input[type=number], select { width:100%; max-width:320px; }
+  button { cursor:pointer; background:#2c3e50; }
+  button:hover { background:#34506a; }
+  .danger { background:#5a2a2a; }
+  .ota-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .progress-wrap { margin-top:8px; }
+  progress { width:100%; height:18px; }
+  #otaLog { background:#0f0f0f; color:#b9f7b9; border:1px solid #333; border-radius:8px; padding:8px; min-height:80px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .muted { color:#aaa; font-size:0.9em; }
+  .toast { position:fixed; right:16px; top:16px; background:#1f6f3d; color:#fff; border:1px solid #2f9d58; border-radius:10px; padding:10px 14px; opacity:0; transform:translateY(-8px); transition:all .25s ease; z-index:9999; pointer-events:none; }
+  .toast.show { opacity:1; transform:translateY(0); }
+  textarea { width:100%; max-width:720px; font-family:Consolas,monospace; font-size:0.9em; padding:8px; border-radius:8px; border:1px solid #444; background:#111; color:#fff; box-sizing:border-box; }
+  .checks label { display:inline-block; margin:4px 14px 4px 0; color:#ddd; }
+  .colors input[type=color] { width:64px; height:40px; padding:2px; }
+  input[type=checkbox] { width:auto; }
+</style></head><body>
+<div class="wrap">
+  <h1 class="title"><a href='/' style='text-decoration:none;color:#ffd700;'>🐥</a> Nastavení</h1>
+  <div class="version">Aktuální verze: <strong id="fwVersion">1.2.0</strong></div>
+
+  <div class="card">
+    <h2 class="title">Konfigurace měření</h2>
+    <form id="settingsForm">
+      <div class="row">
+        <label>Komfort Min</label>
+        <input type="number" step="0.1" name="comfortMin">
+        <div class="muted">Dolní hranice komfortu pro vyhodnocení stavu teploty.</div>
+      </div>
+      <div class="row">
+        <label>Komfort Max</label>
+        <input type="number" step="0.1" name="comfortMax">
+        <div class="muted">Horní hranice komfortu pro vyhodnocení stavu teploty.</div>
+      </div>
+      <div class="row">
+        <label>Kalibrace</label>
+        <input type="number" step="0.1" name="calibration">
+        <div class="muted">Kalibrace je offset v °C: <strong>výsledná teplota = surová teplota + kalibrace</strong>.</div>
+        <div class="muted" id="calibrationLive">Aktuálně: surová -- °C + kalibrace -- °C = -- °C</div>
+      </div>
+      <div class="row">
+        <label>Typ čidla (doporučeno analog/NTC)</label>
+        <select name="sensorType">
+          <option value="ds18b20">DS18B20</option>
+          <option value="ntc">NTC (analog)</option>
+          <option value="dht11">DHT11 (teplota + vlhkost)</option>
+        </select>
+        <div class="muted">Vyber typ fyzicky připojeného čidla. Při špatné volbě budou hodnoty nesmyslné.</div>
+      </div>
+      <div id="ntcConfig" class="row">
+        <label>NTC zapojení děliče</label>
+        <select name="ntcWiring">
+          <option value="pullup">Pull-up (Rfix na VCC, NTC na GND)</option>
+          <option value="pulldown">Pull-down (NTC na VCC, Rfix na GND)</option>
+        </select>
+        <div class="muted">Musí odpovídat skutečnému zapojení, jinak teplota vyjde chybně.</div>
+      </div>
+      <div id="ntcSeriesRow" class="row">
+        <label>NTC pevný rezistor (ohm)</label>
+        <input type="number" min="1" step="1" name="ntcSeriesResistor">
+        <div class="muted">Hodnota pevného rezistoru v děliči (typicky 10000).</div>
+      </div>
+      <div id="ntcNominalRRow" class="row">
+        <label>NTC nominální odpor při T0 (ohm)</label>
+        <input type="number" min="1" step="1" name="ntcNominalResistance">
+        <div class="muted">Typicky 10000 ohm při 25 °C.</div>
+      </div>
+      <div id="ntcNominalTRow" class="row">
+        <label>NTC nominální teplota T0 (°C)</label>
+        <input type="number" step="0.1" name="ntcNominalTemperature">
+        <div class="muted">Referenční teplota pro nominální odpor, běžně 25 °C.</div>
+      </div>
+      <div id="ntcBRow" class="row">
+        <label>NTC B koeficient</label>
+        <input type="number" min="1000" max="10000" step="1" name="ntcBCoefficient">
+        <div class="muted">Beta parametr z datasheetu NTC (často 3950).</div>
+      </div>
+      <div id="ntcVRefRow" class="row">
+        <label>ADC referenční napětí (V)</label>
+        <input type="number" min="0.1" max="5" step="0.01" name="ntcVRef">
+        <div class="muted">Typicky 3.30 V (podle napájení a kalibrace ADC).</div>
+      </div>
+      <div id="ntcAdcMaxRow" class="row">
+        <label>ADC maximum</label>
+        <input type="number" min="255" max="65535" step="1" name="ntcAdcMax">
+        <div class="muted">Pro 12bit ADC je standardně 4095.</div>
+      </div>
+      <div class="row">
+        <label>Výpočet teploty pro GUI/API</label>
+        <select name="tempAvgMode">
+          <option value="1s">Poslední 1 vteřina</option>
+          <option value="1m">Průměr 1 minuta</option>
+          <option value="5m">Průměr 5 minut</option>
+          <option value="15m">Průměr 15 minut</option>
+          <option value="1h">Průměr 1 hodina</option>
+          <option value="custom">Vlastní</option>
+        </select>
+        <div class="muted">Volí, jaká hodnota teploty se zobrazuje v GUI a posílá do API/Zabbixu.</div>
+      </div>
+      <div class="row" id="customIntervalRow">
+        <label>Vlastní interval (sekundy)</label>
+        <input type="number" min="1" max="86400" step="1" name="tempAvgCustomSec">
+        <div class="muted">Použije se pouze při volbě „Vlastní“.</div>
+      </div>
+      <div class="row">
+        <label>URL obrázků (GITHUB_BASE_URL)</label>
+        <input type="text" name="memeBaseURL" style="width:100%;max-width:720px;">
+        <div class="muted">Base URL pro obrázky stavů (zima/horko/ok/error).</div>
+      </div>
+      <div class="row">
+        <label>URL citací (CITACE_URL)</label>
+        <input type="text" name="citaceURL" style="width:100%;max-width:720px;">
+        <div class="muted">Textový soubor s citacemi, jedna citace na řádek.</div>
+      </div>
+      <div class="row">
+        <label>URL odpočtů (ODP_URL)</label>
+        <input type="text" name="odpoctyURL" style="width:100%;max-width:720px;">
+        <div class="muted">JSON se seznamem odpočtů/událostí pro hlavní obrazovku.</div>
+      </div>
+      <div class="row">
+        <label>Admin uživatel (Basic Auth)</label>
+        <input type="text" name="adminUser" style="width:100%;max-width:320px;">
+        <div class="muted">Přihlašovací jméno pro změnu nastavení a OTA.</div>
+      </div>
+      <div class="row">
+        <label>Admin heslo (Basic Auth)</label>
+        <input type="text" name="adminPass" style="width:100%;max-width:320px;">
+        <div class="muted">Heslo pro změnu nastavení a OTA.</div>
+      </div>
+      <div class="ota-actions">
+        <button type="submit">💾 Uložit změny</button>
+        <button type="button" class="danger" onclick="clearHistory()">🗑️ Smazat historii</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="title">OTA aktualizace</h2>
+    <form id="otaForm" enctype="multipart/form-data">
+      <div class="row">
+        <label>Firmware soubor (.bin)</label>
+        <input id="otaFile" type="file" name="update" accept=".bin" required>
+        <div class="muted">Nahrávej pouze firmware z této aplikace pro stejnou desku (ESP32-C3 / ESP32-P4). Binárku pro jiný čip zařízení odmítne.</div>
+      </div>
+      <div class="ota-actions">
+        <button id="otaBtn" type="submit">⬆️ Nahrát firmware</button>
+      </div>
+      <div class="progress-wrap">
+        <progress id="otaProgress" value="0" max="100"></progress>
+        <div class="muted" id="otaProgressText">Připraveno</div>
+      </div>
+    </form>
+    <h3 class="title" style="font-size:1.05em;">OTA log</h3>
+    <pre id="otaLog">Čekám na soubor...</pre>
+  </div>
+</div>
+  <div class="card">
+    <h2 class="title">Vzhled stránky</h2>
+    <form id="uiForm">
+      <div class="row"><label>Název teploměru</label><input type="text" name="title" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label>Ikona za názvem (odkaz do nastavení)</label><input type="text" name="titleIcon" maxlength="8" style="max-width:120px;"></div>
+      <div class="row">
+        <label>Co zobrazovat</label>
+        <div id="uiShow" class="checks"></div>
+        <div class="muted">Hodiny, hvězdné datum, beaty a oběd počítá prohlížeč – vypnutím se jen nezobrazí. BTC, citace a odpočty stahuje teploměr z internetu; po vypnutí je přestane stahovat (šetří výkon).</div>
+      </div>
+      <div class="row"><label>Čas oběda</label><input type="time" name="lunchTime" style="max-width:160px;"></div>
+      <div class="row"><label>Text odpočtu oběda</label><input type="text" name="lunchLabel" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label><input type="checkbox" name="lunchWeekdays"> Oběd jen v pracovní dny (přes víkend odpočítávat do pondělí)</label></div>
+      <div class="row"><label>Popisek internetového času</label><input type="text" name="beatsLabel" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label>Počet zobrazených odpočtů</label><input type="number" name="countdownCount" min="1" max="10" step="1"></div>
+      <div class="row"><label>Velikost písma (%)</label><input type="number" name="fontScale" min="50" max="200" step="5"></div>
+      <div class="row colors">
+        <label>Barvy: pozadí / text / zvýraznění</label>
+        <input type="color" name="bg"> <input type="color" name="fg"> <input type="color" name="accent">
+      </div>
+      <div class="row">
+        <label>Vlastní CSS</label>
+        <textarea name="css" rows="4" maxlength="3000" placeholder="#temperature { font-size: 3em; }"></textarea>
+      </div>
+      <div class="row">
+        <label>Vlastní komponenta nahoře (HTML)</label>
+        <textarea name="htop" rows="4" maxlength="3000" placeholder="&lt;div&gt;Ahoj kancelář!&lt;/div&gt;"></textarea>
+      </div>
+      <div class="row">
+        <label>Vlastní komponenta dole (HTML)</label>
+        <textarea name="hbot" rows="4" maxlength="3000"></textarea>
+        <div class="muted">Zobrazí se, když je zaškrtnutá „Vlastní komponenta“. Živé hodnoty: <code>&lt;span data-v="temperature"&gt;&lt;/span&gt;</code>
+          (dále <code>humidity</code>, <code>delta</code>, <code>clock</code>). Funguje i &lt;script&gt; – edituje jen admin. Max 3000 znaků na pole.</div>
+      </div>
+      <div class="ota-actions">
+        <button type="submit">💾 Uložit vzhled</button>
+        <button type="button" onclick="window.open('/', '_blank')">👁️ Otevřít hlavní stránku</button>
+        <button type="button" class="danger" onclick="uiReset()">↩️ Výchozí vzhled</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="title">Aktualizace firmware</h2>
+    <div id="updInfo" class="muted">Načítám…</div>
+    <form id="updForm">
+      <div class="row"><label><input type="checkbox" name="autoCheck"> Automaticky hledat aktualizace</label></div>
+      <div class="row"><label>Hledat každých (hodin)</label><input type="number" name="intervalH" min="1" max="720" step="1"></div>
+      <div class="row"><label><input type="checkbox" name="autoInstall"> Automaticky instalovat</label></div>
+      <div class="row">
+        <label>Instalovat v hodinu (místní čas)</label>
+        <select name="hour" id="updHour"></select>
+        <div class="muted">Nastavení teploměru (vzhled, kalibrace, Wi-Fi, URL…) se aktualizací nemění – je uložené mimo firmware.</div>
+      </div>
+      <div class="row"><label>Adresa manifestu</label><input type="text" name="manifestURL" style="width:100%;max-width:720px;"></div>
+      <div class="ota-actions">
+        <button type="submit">💾 Uložit</button>
+        <button type="button" onclick="updAction('check')">🔍 Zkontrolovat teď</button>
+        <button type="button" id="updInstallBtn" onclick="updAction('install')" disabled>⬇️ Nainstalovat</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="title">Záloha nastavení</h2>
+    <div class="ota-actions">
+      <button type="button" onclick="location.href='/api/config/export'">⬇️ Stáhnout zálohu (.json)</button>
+      <input type="file" id="importFile" accept=".json,application/json">
+      <button type="button" onclick="importConfig()">⬆️ Obnovit ze zálohy</button>
+    </div>
+    <div class="muted">Záloha obsahuje vše kromě hesel (admin, Wi-Fi). Hodí se před pokusy s vlastním HTML.</div>
+  </div>
+  <div class="card" id="wifiCard" style="display:none;">
+    <h2 class="title">Wi-Fi</h2>
+    <div class="muted" id="wifiInfo">Načítám…</div>
+    <form id="wifiForm">
+      <div class="row"><label>Název sítě (SSID)</label><input type="text" name="ssid" maxlength="32" style="width:100%;max-width:320px;"></div>
+      <div class="row"><label>Heslo</label><input type="password" name="pass" maxlength="64" style="width:100%;max-width:320px;"></div>
+      <div class="ota-actions"><button type="submit">💾 Uložit a restartovat</button></div>
+      <div class="muted">Údaje se ukládají jen v zařízení (ne do firmware ani zálohy). Když se teploměr nepřipojí, vytvoří síť „Teplomer-Setup-xxxx“ (heslo <code>teplomer</code>) a nastavení je pak na http://192.168.4.1/settings.</div>
+    </form>
+  </div>
+<script>
+fetch("/api/status").then(r => r.json()).then(s => {
+  if (s.network !== "wifi") return;  // ESP32-P4-ETH: Wi-Fi nemá
+  document.getElementById("wifiCard").style.display = "block";
+  document.getElementById("wifiInfo").textContent = "Připojeno k: " + (s.ssid || "—") + (s.rssi ? " (" + s.rssi + " dBm)" : "") + (s.setupAP ? " · běží nastavovací síť" : "");
+}).catch(() => {});
+document.getElementById("wifiForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target;
+  if (!confirm("Uložit Wi-Fi a restartovat? Při špatném hesle se teploměr přepne do nastavovací sítě.")) return;
+  fetch("/api/wifi", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ ssid: f.ssid.value, pass: f.pass.value }) })
+    .then(r => r.json()).then(j => alert(j.message || j.error || "OK")).catch(() => {});
+});
+</script>
+<script>
+const UI_DEFAULTS = {
+  title: "IT teploměr", titleIcon: "🐥",
+  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0 },
+  lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
+  beatsLabel: "Internetový čas", countdownCount: 3, fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
+};
+const UI_LABELS = { stardate:"Hvězdné datum", clock:"Hodiny a datum", beats:"Internetový čas (beaty)", lunchBeats:"Oběd v beatech",
+  lunch:"Odpočet do oběda", temp:"Teplota", humidity:"Vlhkost (jen DHT11)", delta:"Změna za hodinu", meme:"Obrázek podle teploty",
+  btc:"Cena BTC", citace:"Citace", odpocty:"Odpočty událostí", customTop:"Vlastní komponenta nahoře", customBottom:"Vlastní komponenta dole" };
+const uiForm = document.getElementById("uiForm");
+(function(){
+  const box = document.getElementById("uiShow");
+  for (const k in UI_LABELS) {
+    const l = document.createElement("label");
+    l.innerHTML = '<input type="checkbox" data-show="' + k + '"> ' + UI_LABELS[k];
+    box.appendChild(l);
+  }
+  const hs = document.getElementById("updHour");
+  hs.add(new Option("kdykoli", "-1"));
+  for (let h = 0; h < 24; h++) hs.add(new Option(h + ":00", String(h)));
+})();
+function uiFill(data){
+  const c = Object.assign({}, UI_DEFAULTS, (data && data.cfg) || {});
+  c.show = Object.assign({}, UI_DEFAULTS.show, (data && data.cfg && data.cfg.show) || {});
+  for (const k of ["title","titleIcon","lunchTime","lunchLabel","beatsLabel","countdownCount","fontScale","bg","fg","accent"]) uiForm[k].value = c[k];
+  uiForm.lunchWeekdays.checked = !!Number(c.lunchWeekdays);
+  document.querySelectorAll("[data-show]").forEach(cb => cb.checked = !!Number(c.show[cb.dataset.show]));
+  uiForm.css.value = (data && data.css) || ""; uiForm.htop.value = (data && data.htop) || ""; uiForm.hbot.value = (data && data.hbot) || "";
+}
+function uiLoad(){ fetch("/api/ui").then(r => r.json()).then(uiFill).catch(() => uiFill(null)); }
+function uiSave(body){
+  return fetch("/api/ui", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) })
+    .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); return j; }));
+}
+uiForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const cfg = { show:{} };
+  for (const k of ["title","titleIcon","lunchTime","lunchLabel","beatsLabel","bg","fg","accent"]) cfg[k] = uiForm[k].value;
+  cfg.countdownCount = Number(uiForm.countdownCount.value) || 3;
+  cfg.fontScale = Number(uiForm.fontScale.value) || 100;
+  cfg.lunchWeekdays = uiForm.lunchWeekdays.checked ? 1 : 0;
+  document.querySelectorAll("[data-show]").forEach(cb => cfg.show[cb.dataset.show] = cb.checked ? 1 : 0);
+  uiSave({ cfg, css: uiForm.css.value, htop: uiForm.htop.value, hbot: uiForm.hbot.value })
+    .then(() => showToast("Vzhled uložen")).catch(err => alert("Chyba: " + err.message));
+});
+function uiReset(){
+  if (!confirm("Vrátit vzhled na výchozí (včetně smazání vlastního HTML/CSS)?")) return;
+  uiSave({ cfg:{}, css:"", htop:"", hbot:"" }).then(() => { uiLoad(); showToast("Vzhled obnoven"); }).catch(err => alert("Chyba: " + err.message));
+}
+uiLoad();
+
+// --- aktualizace ---
+const updForm = document.getElementById("updForm");
+let updPoll = null, updFilled = false;
+const UPD_STATES = { idle:"zatím nekontrolováno", checking:"hledám…", uptodate:"máš nejnovější verzi", available:"je dostupná nová verze",
+  installing:"instaluji…", restarting:"restartuji…", error:"chyba" };
+function updRender(s){
+  let t = "Verze: <b>" + s.current + "</b> (deska " + s.board + ") · stav: <b>" + (UPD_STATES[s.state] || s.state) + "</b>";
+  if (s.latest) t += " · nejnovější: <b>" + s.latest + "</b>";
+  if (s.state === "installing") t += " · " + s.progress + " %";
+  if (s.error) t += "<br>⚠️ " + s.error;
+  if (s.notes) t += "<br>📝 " + s.notes;
+  if (s.lastCheckAgoSec >= 0) t += "<br>Naposledy kontrolováno před " + Math.round(s.lastCheckAgoSec / 60) + " min";
+  if (s.deviceTime) t += " · čas zařízení " + s.deviceTime;
+  document.getElementById("updInfo").innerHTML = t;
+  document.getElementById("updInstallBtn").disabled = s.state !== "available";
+  if (!updFilled && s.config) {
+    updFilled = true;
+    updForm.autoCheck.checked = s.config.autoCheck; updForm.autoInstall.checked = s.config.autoInstall;
+    updForm.intervalH.value = s.config.intervalH; updForm.hour.value = String(s.config.hour); updForm.manifestURL.value = s.config.manifestURL;
+  }
+  const busy = (s.state === "checking" || s.state === "installing");
+  if (busy && !updPoll) updPoll = setInterval(updLoad, 2000);
+  if (!busy && updPoll && s.state !== "restarting") { clearInterval(updPoll); updPoll = null; }
+}
+function updLoad(){
+  fetch("/api/update?ts=" + Date.now()).then(r => r.json()).then(updRender).catch(() => {
+    if (updPoll) { clearInterval(updPoll); updPoll = null; document.getElementById("updInfo").textContent = "Zařízení se restartuje…"; waitForDeviceAndReload(); }
+  });
+}
+function updAction(a){
+  if (a === "install" && !confirm("Nainstalovat novou verzi? Zařízení se restartuje, nastavení zůstane.")) return;
+  fetch("/api/update/" + a, { method:"POST" }).then(() => { setTimeout(updLoad, 300); if (!updPoll) updPoll = setInterval(updLoad, 2000); });
+}
+updForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const body = { autoCheck: updForm.autoCheck.checked, autoInstall: updForm.autoInstall.checked,
+    intervalH: Number(updForm.intervalH.value) || 24, hour: Number(updForm.hour.value), manifestURL: updForm.manifestURL.value.trim() };
+  fetch("/api/update/config", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) })
+    .then(r => { if (!r.ok) throw new Error(r.status); showToast("Uloženo"); }).catch(err => alert("Chyba: " + err.message));
+});
+updLoad();
+
+// --- záloha ---
+function importConfig(){
+  const f = document.getElementById("importFile").files[0];
+  if (!f) { alert("Vyber soubor se zálohou."); return; }
+  f.text().then(txt => fetch("/api/config/import", { method:"POST", headers:{ "Content-Type":"application/json" }, body: txt }))
+    .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); }))
+    .then(() => { alert("Nastavení obnoveno."); location.reload(); })
+    .catch(err => alert("Obnova selhala: " + err.message));
+}
+</script>
+<div id="toast" class="toast">Update úspěšný</div>
+<script>
+function setVisible(selector, visible){
+  const el = document.querySelector(selector);
+  if (!el) return;
+  el.style.display = visible ? "block" : "none";
+}
+
+function refreshConditionalRows(){
+  const sensorSel = document.querySelector('select[name="sensorType"]');
+  const avgSel = document.querySelector('select[name="tempAvgMode"]');
+  const isNTC = sensorSel && sensorSel.value === "ntc";
+  setVisible("#ntcConfig", isNTC);
+  setVisible("#ntcSeriesRow", isNTC);
+  setVisible("#ntcNominalRRow", isNTC);
+  setVisible("#ntcNominalTRow", isNTC);
+  setVisible("#ntcBRow", isNTC);
+  setVisible("#ntcVRefRow", isNTC);
+  setVisible("#ntcAdcMaxRow", isNTC);
+
+  const isCustomAvg = avgSel && avgSel.value === "custom";
+  setVisible("#customIntervalRow", isCustomAvg);
+}
+
+fetch('/api/config').then(r => r.json()).then(cfg => {
+  for (let k in cfg) if (document.forms[0][k]) document.forms[0][k].value = cfg[k];
+  refreshConditionalRows();
+}).catch(() => {
+  refreshConditionalRows();
+});
+fetch('/api/status').then(r => r.json()).then(s => {
+  if (s && s.version) document.getElementById('fwVersion').textContent = s.version;
+}).catch(() => {});
+
+const sensorSelect = document.querySelector('select[name="sensorType"]');
+if (sensorSelect) sensorSelect.addEventListener("change", refreshConditionalRows);
+const avgModeSelect = document.querySelector('select[name="tempAvgMode"]');
+if (avgModeSelect) avgModeSelect.addEventListener("change", refreshConditionalRows);
+
+document.getElementById("settingsForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  let data = {}; const form = e.target;
+  for (let i=0; i<form.elements.length; i++) {
+    let el = form.elements[i];
+    if (!el.name) continue;
+    if (el.tagName === "SELECT") {
+      data[el.name] = el.value;
+      continue;
+    }
+    if (el.type === "number") {
+      const raw = (el.value || "").trim();
+      if (!raw) continue;
+      const n = Number(raw);
+      if (Number.isFinite(n)) data[el.name] = n;
+      continue;
+    }
+    const raw = (el.value || "").trim();
+    if (raw) data[el.name] = raw;
+  }
+  fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  }).then(() => alert("Uloženo!"));
+});
+
+function clearHistory(){
+  fetch("/api/clearhistory", { method:"POST" })
+    .then(r => r.json())
+    .then(() => alert("Historie smazána."))
+    .catch(() => alert("Chyba při mazání historie."));
+}
+
+const otaForm = document.getElementById("otaForm");
+const otaProgress = document.getElementById("otaProgress");
+const otaProgressText = document.getElementById("otaProgressText");
+const otaLog = document.getElementById("otaLog");
+const otaBtn = document.getElementById("otaBtn");
+const toast = document.getElementById("toast");
+let lastRawTempForHelp = NaN;
+let rawSamples5s = [];
+
+function logOTA(msg){
+  otaLog.textContent += "\n" + msg;
+  otaLog.scrollTop = otaLog.scrollHeight;
+}
+
+function showToast(msg){
+  toast.textContent = msg;
+  toast.classList.add("show");
+  setTimeout(() => toast.classList.remove("show"), 3500);
+}
+
+if (localStorage.getItem("ota_update_success") === "1") {
+  localStorage.removeItem("ota_update_success");
+  showToast("Update úspěšný");
+}
+
+function renderCalibrationHelp(){
+  const live = document.getElementById("calibrationLive");
+  const calibInput = document.querySelector('input[name="calibration"]');
+  if (!live || !calibInput) return;
+  const cal = Number(calibInput.value);
+  if (!Number.isFinite(lastRawTempForHelp) || !Number.isFinite(cal)) {
+    live.textContent = "Aktuálně (raw průměr 5 s): surová -- °C + kalibrace -- °C = -- °C";
+    return;
+  }
+  const out = lastRawTempForHelp + cal;
+  live.textContent = "Aktuálně (raw průměr 5 s): surová " + lastRawTempForHelp.toFixed(1) + " °C + kalibrace " + cal.toFixed(1) + " °C = " + out.toFixed(1) + " °C";
+}
+
+document.querySelector('input[name="calibration"]').addEventListener("input", renderCalibrationHelp);
+
+function pushRawSample(v){
+  const now = Date.now();
+  rawSamples5s.push({ ts: now, value: v });
+  rawSamples5s = rawSamples5s.filter(s => (now - s.ts) <= 5000);
+}
+
+function calcRaw5sAvg(){
+  if (!rawSamples5s.length) return NaN;
+  let sum = 0;
+  let cnt = 0;
+  for (const s of rawSamples5s) {
+    if (Number.isFinite(s.value)) {
+      sum += s.value;
+      cnt++;
+    }
+  }
+  if (!cnt) return NaN;
+  return sum / cnt;
+}
+
+function sampleRawForCalibration(){
+  fetch('/api/temp?ts=' + Date.now(), { cache: "no-store" })
+    .then(r => r.json())
+    .then(t => {
+      const raw = Number(t.rawTemperature);
+      if (Number.isFinite(raw) && raw > -100 && raw < 150) {
+        pushRawSample(raw);
+      }
+    })
+    .catch(() => {});
+}
+
+function refreshCalibrationLiveFrom5sAvg(){
+  const avgRaw = calcRaw5sAvg();
+  if (Number.isFinite(avgRaw)) lastRawTempForHelp = avgRaw;
+  renderCalibrationHelp();
+}
+
+function waitForDeviceAndReload(){
+  const maxAttempts = 60; // ~60 s
+  let attempts = 0;
+  const timer = setInterval(() => {
+    attempts++;
+    fetch("/api/status?ts=" + Date.now(), { cache: "no-store" })
+      .then(r => {
+        if (!r.ok) throw new Error("not-ready");
+        return r.json();
+      })
+      .then(() => {
+        clearInterval(timer);
+        localStorage.setItem("ota_update_success", "1");
+        location.reload();
+      })
+      .catch(() => {
+        otaProgressText.textContent = "Čekám na zařízení po restartu... (" + attempts + "s)";
+        if (attempts >= maxAttempts) {
+          clearInterval(timer);
+          otaBtn.disabled = false;
+          otaProgressText.textContent = "Zařízení se neozvalo, obnov stránku ručně.";
+          logOTA("Timeout při čekání na reboot.");
+        }
+      });
+  }, 1000);
+}
+
+function startRebootCountdown(seconds){
+  let left = seconds;
+  otaBtn.disabled = true;
+  otaProgress.value = 100;
+  otaProgressText.textContent = "Restart zařízení za " + left + " s";
+  const t = setInterval(() => {
+    left--;
+    if (left > 0) {
+      otaProgressText.textContent = "Restart zařízení za " + left + " s";
+      return;
+    }
+    clearInterval(t);
+    otaProgressText.textContent = "Kontroluji dostupnost zařízení...";
+    waitForDeviceAndReload();
+  }, 1000);
+}
+
+otaForm.addEventListener("submit", function(e){
+  e.preventDefault();
+  const fileInput = document.getElementById("otaFile");
+  if (!fileInput.files || !fileInput.files[0]) {
+    alert("Vyber .bin soubor.");
+    return;
+  }
+  const file = fileInput.files[0];
+  otaProgress.value = 0;
+  otaProgressText.textContent = "Start uploadu...";
+  otaLog.textContent = "Vybraný soubor: " + file.name + " (" + file.size + " B)";
+  otaBtn.disabled = true;
+
+  const formData = new FormData();
+  formData.append("update", file);
+
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", "/update", true);
+
+  xhr.upload.onprogress = function(ev){
+    if (ev.lengthComputable) {
+      const pct = Math.round((ev.loaded / ev.total) * 100);
+      otaProgress.value = pct;
+      otaProgressText.textContent = "Nahrávání: " + pct + "%";
+    }
+  };
+
+  xhr.onload = function(){
+    otaBtn.disabled = false;
+    let resp = {};
+    try { resp = JSON.parse(xhr.responseText || "{}"); } catch(_e){}
+    if (xhr.status >= 200 && xhr.status < 300 && resp.ok) {
+      otaProgress.value = 100;
+      otaProgressText.textContent = "Hotovo, zařízení se restartuje";
+      logOTA("OTA OK: " + (resp.message || "restart"));
+      startRebootCountdown(10);
+    } else {
+      otaProgressText.textContent = "OTA selhalo";
+      logOTA("OTA FAIL: " + (resp.error || resp.message || "neznámá chyba"));
+      if (resp.error_code !== undefined) logOTA("Kód chyby: " + resp.error_code);
+      if (resp.upload_started !== undefined) logOTA("Upload started: " + resp.upload_started);
+      if (resp.upload_ended !== undefined) logOTA("Upload ended: " + resp.upload_ended);
+      if (resp.bytes_written !== undefined) logOTA("Bytes written: " + resp.bytes_written);
+      if (resp.bytes_expected !== undefined) logOTA("Bytes expected: " + resp.bytes_expected);
+      if (resp.first_byte !== undefined) logOTA("First byte: " + resp.first_byte);
+      if (resp.running_partition) logOTA("Running partition: " + resp.running_partition);
+      if (resp.target_partition) logOTA("Target partition: " + resp.target_partition);
+    }
+  };
+
+  xhr.onerror = function(){
+    otaBtn.disabled = false;
+    otaProgressText.textContent = "Chyba spojení";
+    logOTA("Síťová chyba během uploadu.");
+  };
+
+  xhr.send(formData);
+});
+
+// Nápověda kalibrace: sběr raw každou 1 s, přepočet labelu každých 5 s (průměr za posledních 5 s)
+sampleRawForCalibration();
+setInterval(sampleRawForCalibration, 1000);
+refreshCalibrationLiveFrom5sAvg();
+setInterval(refreshCalibrationLiveFrom5sAvg, 5000);
+</script>
+</body></html>
