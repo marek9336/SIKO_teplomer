@@ -49,6 +49,8 @@ typedef NetworkClient PlainClient;
 #endif
 #else
 #include <WiFi.h>
+#include <DNSServer.h>
+#include <esp_wifi.h>
 #include <WiFiClientSecure.h>
 typedef WiFiClientSecure SecureClient;
 typedef WiFiClient PlainClient;
@@ -59,7 +61,7 @@ typedef WiFiClient PlainClient;
 #include <esp_err.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.2.0"
+#define FW_VERSION "1.2.1"
 #if BOARD_HAS_ETH
 #define FW_BUILD_TARGET "esp32:esp32:esp32p4"
 #else
@@ -357,6 +359,14 @@ String otaErrorToString(esp_err_t err) {
 }
 
 bool requireAuth() {
+#if !BOARD_HAS_ETH
+  // Klient připojený k nastavovacímu hotspotu (běží jen když teploměr nemá Wi-Fi) smí bez hesla –
+  // aby šla Wi-Fi nastavit i z telefonu v captive portálu.
+  if (apActive) {
+    IPAddress c = server.client().remoteIP(), ap = WiFi.softAPIP();
+    if (c[0] == ap[0] && c[1] == ap[1] && c[2] == ap[2]) return true;
+  }
+#endif
   if (server.authenticate(webAdminUser.c_str(), webAdminPass.c_str())) return true;
   server.requestAuthentication(BASIC_AUTH, "IT teplomer settings");
   return false;
@@ -1509,6 +1519,8 @@ void saveWifiConfig() {
   prefs.end();
 }
 
+DNSServer dnsServer;  // captive portál: všechny dotazy v hotspotu vedou na teploměr
+
 void startSetupAP() {
   if (apActive) return;
   String mac = WiFi.macAddress();
@@ -1518,6 +1530,7 @@ void startSetupAP() {
   WiFi.softAP(name.c_str(), SETUP_AP_PASSWORD);
   apActive = true;
   apStartedAt = millis();
+  dnsServer.start(53, "*", WiFi.softAPIP());
   Serial.printf("[WiFi] Nastavovací síť %s (heslo %s), adresa http://%s/settings\n", name.c_str(), SETUP_AP_PASSWORD,
                 WiFi.softAPIP().toString().c_str());
 }
@@ -1534,6 +1547,13 @@ void connectWifi() {
 #endif
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(DEVICE_HOSTNAME);
+  wifi_config_t stored;
+  bool hasStored = esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0;
+  if (wifiSsid.length() == 0 && !hasStored) {
+    Serial.println("[WiFi] Wi-Fi není zadaná – spouštím hotspot");
+    startSetupAP();
+    return;
+  }
   if (wifiSsid.length() > 0) WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
   else WiFi.begin();  // údaje, které si Wi-Fi uložila za předchozí verze firmware
   unsigned long t0 = millis();
@@ -1559,13 +1579,31 @@ void wifiLoop() {
   bool ok = WiFi.status() == WL_CONNECTED;
   netConnected = ok;
   if (ok) wifiLastOkAt = millis();
-  if (!ok && !apActive && millis() - wifiLastOkAt > 120000UL) startSetupAP();
+  if (apActive) dnsServer.processNextRequest();
+  if (!ok && !apActive && millis() - wifiLastOkAt > 60000UL) startSetupAP();
   // po připojení nechat nastavovací síť ještě 5 minut, pak vypnout
   if (ok && apActive && millis() - apStartedAt > 300000UL) {
+    dnsServer.stop();
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
     apActive = false;
   }
+}
+
+void handleWifiScan() {
+  if (!requireAuth()) return;
+  int n = WiFi.scanNetworks();
+  DynamicJsonDocument d(4096);
+  JsonArray a = d.to<JsonArray>();
+  for (int i = 0; i < n && i < 25; i++) {
+    JsonObject o = a.createNestedObject();
+    o["ssid"] = WiFi.SSID(i);
+    o["rssi"] = WiFi.RSSI(i);
+  }
+  WiFi.scanDelete();
+  String json;
+  serializeJson(d, json);
+  server.send(200, "application/json", json);
 }
 
 void handleWifiPost() {
@@ -1712,6 +1750,7 @@ void setup() {
   server.on("/api/config/import", HTTP_POST, handleConfigImport);
 #if !BOARD_HAS_ETH
   server.on("/api/wifi", HTTP_POST, handleWifiPost);
+  server.on("/api/wifi/scan", HTTP_GET, handleWifiScan);
 #endif
   server.on(
     "/update", HTTP_POST,
@@ -1887,6 +1926,18 @@ void setup() {
   server.on("/settings", HTTP_GET, []() {
     if (!requireAuth()) return;
     sendGzipPage(SETTINGS_HTML_GZ, SETTINGS_HTML_GZ_LEN);
+  });
+
+  // neznámé adresy: v hotspotu přesměrovat na nastavení Wi-Fi (captive portál telefonu), jinak 404
+  server.onNotFound([]() {
+#if !BOARD_HAS_ETH
+    if (apActive) {
+      server.sendHeader("Location", String("http://") + WiFi.softAPIP().toString() + "/settings#sec-wifi", true);
+      server.send(302, "text/plain", "");
+      return;
+    }
+#endif
+    server.send(404, "text/plain", "Not found");
   });
 
   server.begin();

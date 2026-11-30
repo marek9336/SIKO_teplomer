@@ -1,18 +1,18 @@
 {
   "boards": {
     "esp32p4-rev1": {
-      "version": "1.2.0",
-      "url": "teplomer-esp32p4-rev1-1.2.0.bin",
-      "size": 1005104,
-      "sha256": "a72a907966ecf8b91074ad4bf8b8bcf90a47a51de10082a61cb08f725c020111"
+      "version": "1.2.1",
+      "url": "teplomer-esp32p4-rev1-1.2.1.bin",
+      "size": 1006608,
+      "sha256": "c6d2cd63443391bee4885281d235b025087e7c511485d5a9af954533f9aa0131"
     },
     "esp32p4": {
-      "version": "1.2.0",
-      "url": "teplomer-esp32p4-1.2.0.bin",
-      "size": 996736,
-      "sha256": "462863806e0ca6f668d06c4a2ef6f62aa1ee5b3933b80ba090f53e788860e59e"
+      "version": "1.2.1",
+      "url": "teplomer-esp32p4-1.2.1.bin",
+      "size": 998240,
+      "sha256": "d98939645609ef7a59e6b053faffe62ea4d78bea53a21d6c50a4cca4309818a6"
     }
   },
-  "latest": "1.2.0",
-  "notes": "Vzhled stránky v nastavení, automatické aktualizace, záloha nastavení, ESP32-P4-ETH + DHT11"
+  "latest": "1.2.1",
+  "notes": "Jednotné nastavení s navigací, ikonka nové verze na hlavní stránce, Wi-Fi hotspot s captive portálem a hledáním sítí"
 }

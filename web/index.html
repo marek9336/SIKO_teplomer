@@ -12,10 +12,12 @@
   .small { margin:8px 0; font-size:0.9em; color:var(--muted); }
   #countdownEvents { white-space:pre-line; }
   [data-c] { display:none; }
+  #updBadge { display:none; font-size:0.4em; vertical-align:middle; margin-left:10px; padding:4px 12px; border-radius:14px;
+    background:#1f6f3d; color:#fff; text-decoration:none; font-weight:normal; }
 </style>
 <style id="customCss"></style>
 </head><body>
-<h1><span id="title">Teploměr</span> <a href='/settings' id="titleIcon">🐥</a></h1>
+<h1><span id="title">Teploměr</span> <a href='/settings' id="titleIcon">🐥</a><a id="updBadge" href="/settings#sec-update" title="K dispozici je nový firmware">⬆️ nová verze</a></h1>
 <div id="customTop" data-c="customTop"></div>
 <div id="stardate" data-c="stardate"></div>
 <div id="clock" data-c="clock"></div>
@@ -35,7 +37,7 @@
 // ---- Konfigurace vzhledu: výchozí hodnoty, přepíše je /api/ui ----
 let UI = {
   title: "IT teploměr", titleIcon: "🐥",
-  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0 },
+  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0, updateBadge:1 },
   lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
   beatsLabel: "Internetový čas", countdownCount: 3,
   fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
@@ -151,6 +153,16 @@ async function updateData() {
     bindValues();
   } catch (e) { document.title = UI.title + " - --°C"; console.error(e); }
 }
+// Ikonka nové verze firmware (teploměr hledá aktualizace sám, sem jen čteme výsledek)
+async function updateBadge() {
+  try {
+    const u = await fetch("/api/update").then(r => r.json());
+    const b = $("updBadge");
+    const show = on("updateBadge") && u.state === "available";
+    b.style.display = show ? "inline-block" : "none";
+    if (show) b.textContent = "⬆️ nová verze " + (u.latest || "");
+  } catch (e) { /* nevadí */ }
+}
 async function updateBTC() {
   try {
     const p = await fetch("/api/btc").then(r => r.json());
@@ -223,6 +235,7 @@ async function loadCountdowns() {
   try { applyUi(await fetch("/api/ui").then(r => r.json())); } catch (e) { applyUi(null); }
   tick(); setInterval(tick, 1000);
   updateData(); setInterval(updateData, 5000);
+  if (on("updateBadge")) { updateBadge(); setInterval(updateBadge, 600000); }
   if (on("btc")) { updateBTC(); setInterval(updateBTC, 3600000); }
   if (on("citace")) { updateCitace(); setInterval(updateCitace, 3600000); }
   if (on("odpocty")) { await loadCountdowns(); setInterval(loadCountdowns, 3600000); }
