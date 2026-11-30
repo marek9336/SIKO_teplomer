@@ -32,7 +32,8 @@ rj_x = pcb_w / 2;    // střed RJ45 napříč
 usb_x = pcb_w / 2;   // střed USB-C napříč
 usb_open = [12.5, 7.5];   // otvor pro konektor kabelu USB-C (š × v)
 top_h = 18;          // prostor nad DPS (RJ45 13,8 + PoE modul) – zvětši, pokud je PoE modul vyšší
-bot_h = 22;          // prostor pod DPS (kolíky lišty + dupont konektory)
+bot_h = 32;          // prostor pod DPS: kolíky + dupont konektory (~18 mm) + ohyb kabelů do kanálku
+front_thin = 8;      // přední sloupky (u RJ45): tenká část pod DPS – vedle jsou tlačítka BOOT/RESET
 btn_y = 17.2;        // boční tlačítka BOOT/RESET (vzdálenost od hrany u RJ45)
 
 // ---------- komora čidla (DHT11 modul 28 × 12 mm + konektory) ----------
@@ -59,6 +60,14 @@ z_pcb = floor_t + bot_h;              // spodní strana DPS
 z_split = z_pcb + pcb_t;              // dělicí rovina = horní strana DPS
 out_h = z_split + top_h + wall;
 px = side_room;                       // posun DPS v krabičce (x)
+
+// sloupek pod montážní dírou: tenký krk + kolíček; u předních děr je silná část níž a odsunutá od tlačítek
+module post(h_total, front) {
+  thin = front ? front_thin : 3;
+  translate([0, front ? 1.5 : 0, 0]) cylinder(d = 5, h = h_total - thin + 0.1);
+  cylinder(d = 2.6, h = h_total);
+  cylinder(d = peg_d, h = h_total + pcb_t * 0.75);
+}
 
 // souřadnice: x napříč (0 = vnitřní levá stěna), y podél DPS (0 = hrana DPS u RJ45), z nahoru
 
@@ -106,11 +115,7 @@ module base() {
     translate([in_w - 1, arm_y - arm_in[0] / 2, floor_t + 4]) cube([wall + 2, arm_in[0], arm_in[1]]);
   }
   // sloupky s kolíčky do montážních děr
-  for (h = holes) translate([px + h[0], h[1], floor_t - 0.1]) {
-    cylinder(d = 5, h = bot_h - 3 + 0.1);
-    cylinder(d = 2.6, h = bot_h + 0.1);
-    cylinder(d = peg_d, h = bot_h + pcb_t * 0.75);
-  }
+  for (h = holes) translate([px + h[0], h[1], floor_t - 0.1]) post(bot_h + 0.1, h[1] < pcb_l / 2);
 }
 
 // ---------- kanálek + komora čidla ----------
@@ -188,11 +193,7 @@ module fittest() {
     translate([-clr, -clr, -1]) cube([pcb_w + 2 * clr, pcb_l + 2 * clr, 4]);
   }
   for (h = holes) {
-    translate([h[0], h[1], 0]) {
-      cylinder(d = 5, h = fit_post_h - 3);
-      cylinder(d = 2.6, h = fit_post_h);
-      cylinder(d = peg_d, h = fit_post_h + pcb_t * 0.75);
-    }
+    translate([h[0], h[1], 0]) post(fit_post_h, h[1] < pcb_l / 2);
     // můstek ke rámu
     bx = h[0] < pcb_w / 2 ? -clr - 3 : h[0];
     translate([bx, h[1] - 1.5, 0]) cube([h[0] < pcb_w / 2 ? h[0] + clr + 3 : pcb_w - h[0] + clr + 3, 3, 1.6]);
