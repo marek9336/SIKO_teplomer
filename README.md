@@ -49,7 +49,7 @@ Piny jde přepsat v `secrets.h` (`DHT_PIN`, `THERMISTOR_PIN`).
 
 ## 🛠️ Překlad a nahrání (Arduino IDE 2)
 1. **Boards Manager** → „esp32 by Espressif Systems“ – pro ESP32-P4 je potřeba **verze 3.3 nebo novější**.
-2. **Library Manager**: `ArduinoJson` (verze 6.x), pro C3 navíc `OneWire` a `DallasTemperature`.
+2. **Library Manager**: `ArduinoJson` (6.x i 7.x), pro C3 navíc `OneWire` a `DallasTemperature`.
 3. Deska:
    - **ESP32-C3**: *ESP32C3 Dev Module*. Pozor: s jádrem 4.x zabírá firmware ~99 % výchozího oddílu (1,25 MB);
      pro jistotu překládejte C3 s jádrem **3.3.x** (stejné jako dosavadní 1.0.x, ~1,21 MB).
