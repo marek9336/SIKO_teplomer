@@ -1,7 +1,18 @@
 {
+  "_napoveda": "Vzor odpočtů – státní svátky ČR. Formát: start (ISO datum a čas), repeat:\"yearly\" = každý rok; easter:N = N dní od Velikonoční neděle. Volitelně end nebo durationMinutes.",
   "events": [
-    { "title": "Vánoce", "start": "2026-12-24T18:00:00+01:00" },
-    { "title": "Nový rok", "start": "2027-01-01T00:00:00+01:00" },
-    { "title": "Narozeniny kolegy (vzor)", "start": "2027-03-15T00:00:00+01:00" }
+    { "title": "Nový rok, Den obnovy samostatného českého státu", "start": "2026-01-01T00:00:00", "repeat": "yearly" },
+    { "title": "Velký pátek", "easter": -2 },
+    { "title": "Velikonoční pondělí", "easter": 1 },
+    { "title": "Svátek práce", "start": "2026-05-01T00:00:00", "repeat": "yearly" },
+    { "title": "Den vítězství", "start": "2026-05-08T00:00:00", "repeat": "yearly" },
+    { "title": "Den slovanských věrozvěstů Cyrila a Metoděje", "start": "2026-07-05T00:00:00", "repeat": "yearly" },
+    { "title": "Den upálení mistra Jana Husa", "start": "2026-07-06T00:00:00", "repeat": "yearly" },
+    { "title": "Den české státnosti", "start": "2026-09-28T00:00:00", "repeat": "yearly" },
+    { "title": "Den vzniku samostatného československého státu", "start": "2026-10-28T00:00:00", "repeat": "yearly" },
+    { "title": "Den boje za svobodu a demokracii", "start": "2026-11-17T00:00:00", "repeat": "yearly" },
+    { "title": "Štědrý den", "start": "2026-12-24T00:00:00", "repeat": "yearly" },
+    { "title": "1. svátek vánoční", "start": "2026-12-25T00:00:00", "repeat": "yearly" },
+    { "title": "2. svátek vánoční", "start": "2026-12-26T00:00:00", "repeat": "yearly" }
   ]
 }

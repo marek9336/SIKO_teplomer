@@ -32,10 +32,14 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
 #include <driver/gpio.h>
+#include <time.h>
+#include <esp_chip_info.h>
+#include <mbedtls/sha256.h>
 #if BOARD_HAS_ETH
 #include <ETH.h>
 #include <NetworkClientSecure.h>
 typedef NetworkClientSecure SecureClient;
+typedef NetworkClient PlainClient;
 // Na ESP32-P4-ETH vede USB-C přes převodník CH343 na UART0. Kdyby bylo v IDE zapnuté
 // „USB CDC On Boot“ (výchozí v jádře 4.x), šel by Serial do nezapojeného USB-JTAG -> vynutit UART0.
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -46,6 +50,7 @@ typedef NetworkClientSecure SecureClient;
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 typedef WiFiClientSecure SecureClient;
+typedef WiFiClient PlainClient;
 #endif
 #include <Update.h>
 #include <math.h>
@@ -53,7 +58,7 @@ typedef WiFiClientSecure SecureClient;
 #include <esp_err.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.1.0"
+#define FW_VERSION "1.2.0"
 #if BOARD_HAS_ETH
 #define FW_BUILD_TARGET "esp32:esp32:esp32p4"
 #else
@@ -226,12 +231,17 @@ int minuteHistoryCount = 0;
 #ifndef GITHUB_BASE_URL
 #define GITHUB_BASE_URL GITHUB_RAW_BASE "Pictures/"
 #endif
+// Nové zařízení dostane vzory (citace.example.txt, státní svátky ČR v odpocty.example.json).
+// Zařízení, které už běželo se starší verzí (1.0.x), si ponechá původní soubory – viz loadURLConfig().
 #ifndef DEFAULT_CITACE_URL
-#define DEFAULT_CITACE_URL GITHUB_RAW_BASE "citace.txt"
+#define DEFAULT_CITACE_URL GITHUB_RAW_BASE "citace.example.txt"
 #endif
 #ifndef DEFAULT_ODP_URL
-#define DEFAULT_ODP_URL GITHUB_RAW_BASE "odpocty.json"
+#define DEFAULT_ODP_URL GITHUB_RAW_BASE "odpocty.example.json"
 #endif
+#define LEGACY_CITACE_URL "https://raw.githubusercontent.com/marek9336/SIKO_teplomer/refs/heads/main/citace.txt"
+#define LEGACY_ODP_URL "https://raw.githubusercontent.com/marek9336/SIKO_teplomer/refs/heads/main/odpocty.json"
+bool deviceWasConfigured = false;  // EEPROM už obsahovala nastavení ze starší verze
 
 // --- Nové: URL pro ceny a citace ---
 const char* COINGECKO_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd,czk";
@@ -282,6 +292,10 @@ DallasTemperature sensors(&oneWire);
 #endif
 WebServer server(80);
 bool netConnected = false;
+bool uiBtc = true, uiCitace = true, uiOdpocty = true;  // vzhled: zdroje, které ESP stahuje
+String updState = "idle";                              // idle, checking, uptodate, available, installing, error
+String updLatest = "";
+bool apActive = false;                                 // Wi-Fi nastavovací síť (jen C3)
 
 float lastValidTemperature = 0.0;
 float lastRawTemperature = NAN;
@@ -375,364 +389,234 @@ String selectMemeURL() {
 // --- HTML ---
 const char index_html[] PROGMEM = R"rawliteral(
 <!DOCTYPE HTML><html><head>
-<meta charset="UTF-8"><title>IT teploměr - --°C</title>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teploměr</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ctext y='50' font-size='50'%3E%F0%9F%90%A5%3C/text%3E%3C/svg%3E">
 <style>
-  body {
-    background-color: #1e1e1e;
-    color: #f0f0f0;
-    font-family: Arial, sans-serif;
-    text-align: center;
-    margin: 0; padding: 0;
-    font-size: 1.8em;
-  }
-  h1 { margin-top: 20px; font-size: 2.5em; }
-  #temperature { font-size: 2.5em; color: #00d1b2; }
-  #meme {
-    max-width: 100%;
-    max-height: calc(100vh - 520px);
-    margin-top: 10px; border-radius: 10px;
-  }
-  #graph {
-    width: calc(100% - 20px);
-    height: auto; background: #2a2a2a;
-    margin: 20px auto; display: block;
-  }
-  #btc, #citace { margin: 8px 0; font-size: 0.9em; color:#ddd; }
-  #countdownEvents { white-space: pre-line; }
+  :root { --bg:#1e1e1e; --fg:#f0f0f0; --accent:#00d1b2; --muted:#ddd; --scale:1; }
+  body { background:var(--bg); color:var(--fg); font-family:Arial, sans-serif; text-align:center; margin:0; padding:0; font-size:calc(1.8em * var(--scale)); }
+  h1 { margin:20px 0 6px; font-size:2em; font-weight:bold; }
+  h1 a { text-decoration:none; }
+  #temperature { font-size:2.5em; color:var(--accent); }
+  #meme { max-width:100%; max-height:calc(100vh - 520px); margin-top:10px; border-radius:10px; }
+  .small { margin:8px 0; font-size:0.9em; color:var(--muted); }
+  #countdownEvents { white-space:pre-line; }
+  [data-c] { display:none; }
 </style>
+<style id="customCss"></style>
 </head><body>
-<h1 style="font-size:2em; font-weight:bold;">IT teploměr <a href='/settings' style='text-decoration:none;'>🐥</a></h1>
-<div id="stardate"></div>
-<div id="clock"></div>
-<div id="internetTime"></div>
-<div id="lunchBeats"></div>
-<div id="obed"></div>
-<div>Teplota: <span id="temperature">--</span> °C</div>
-<div id="humidityRow" style="display:none;">Vlhkost: <span id="humidity">--</span> %</div>
-<div id="delta" style="font-size:0.9em;color:#ddd;">Δ poslední hodina: -- °C</div>
-<!--<canvas id="graph" width="800" height="300"></canvas>-->
-
-<img id="meme" src="" alt="Meme obrázek">
-
-<div id="btc">₿TC: <span id="btc_usd">--</span> USD <br> <span id="btc_czk">--</span> CZK</div>
-<div id="citace">„…načítám citaci…“</div>
-
-<div id="countdownEvents" style="margin: 8px 0; font-size: 0.9em; color:#ddd;">
-  🗓️ Načítám události…
-</div>
-
+<h1><span id="title">Teploměr</span> <a href='/settings' id="titleIcon">🐥</a></h1>
+<div id="customTop" data-c="customTop"></div>
+<div id="stardate" data-c="stardate"></div>
+<div id="clock" data-c="clock"></div>
+<div id="internetTime" data-c="beats"></div>
+<div id="lunchBeats" data-c="lunchBeats"></div>
+<div id="obed" data-c="lunch"></div>
+<div data-c="temp">Teplota: <span id="temperature">--</span> °C</div>
+<div id="humidityRow" data-c="humidity">Vlhkost: <span id="humidity">--</span> %</div>
+<div id="delta" class="small" data-c="delta">Δ poslední hodina: -- °C</div>
+<img id="meme" src="" alt="" data-c="meme">
+<div id="btc" class="small" data-c="btc">₿TC: <span id="btc_usd">--</span> USD <br> <span id="btc_czk">--</span> CZK</div>
+<div id="citace" class="small" data-c="citace">„…načítám citaci…“</div>
+<div id="countdownEvents" class="small" data-c="odpocty">🗓️ Načítám události…</div>
+<div id="customBottom" data-c="customBottom"></div>
 
 <script>
-function updateClock() {
-  const now = new Date();
-  document.getElementById("clock").innerText = now.toLocaleString("cs-CZ");
-  const stardate = (now.getFullYear() - 2000) * 1000 + now.getMonth() * 83 + now.getDate();
-  document.getElementById("stardate").innerText = "Hvězdné datum: " + stardate;
-  const utc = now.getUTCHours() + now.getUTCMinutes() / 60 + now.getUTCSeconds() / 3600;
-  const bmt = utc + 1;
-  const beat = Math.floor((bmt * 1000) / 24) % 1000;
-  document.getElementById("internetTime").innerText = "Internetový čas: " + beat.toString().padStart(3, '0') + " beatů";
-  document.getElementById("lunchBeats").innerText = "Oběd je ve 485 beatech";
-}
-setInterval(updateClock, 1000); updateClock();
+// ---- Konfigurace vzhledu: výchozí hodnoty, přepíše je /api/ui ----
+let UI = {
+  title: "IT teploměr", titleIcon: "🐥",
+  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0 },
+  lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
+  beatsLabel: "Internetový čas", countdownCount: 3,
+  fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
+};
+const $ = id => document.getElementById(id);
+const on = k => !!(UI.show && UI.show[k]);
+let LAST = {};  // poslední hodnoty pro vlastní komponenty (data-v="temperature" apod.)
 
+function bindValues() {
+  document.querySelectorAll("[data-v]").forEach(el => {
+    const v = LAST[el.getAttribute("data-v")];
+    if (v !== undefined) el.textContent = v;
+  });
+}
+
+function injectHtml(target, html) {
+  // vložit HTML a spustit případné <script> (vlastní komponenty, edituje jen admin)
+  target.innerHTML = html || "";
+  target.querySelectorAll("script").forEach(old => {
+    const s = document.createElement("script");
+    for (const a of old.attributes) s.setAttribute(a.name, a.value);
+    s.textContent = old.textContent;
+    old.replaceWith(s);
+  });
+}
+
+function applyUi(data) {
+  if (data && data.cfg) {
+    const c = data.cfg;
+    for (const k in c) if (k !== "show") UI[k] = c[k];
+    if (c.show) for (const k in c.show) UI.show[k] = c.show[k];
+  }
+  const r = document.documentElement.style;
+  r.setProperty("--bg", UI.bg); r.setProperty("--fg", UI.fg); r.setProperty("--accent", UI.accent);
+  r.setProperty("--scale", (Number(UI.fontScale) || 100) / 100);
+  $("title").textContent = UI.title;
+  $("titleIcon").textContent = UI.titleIcon || "⚙️";
+  document.querySelectorAll("[data-c]").forEach(el => {
+    el.style.display = on(el.getAttribute("data-c")) ? (el.tagName === "IMG" ? "inline" : "block") : "none";
+  });
+  if (data) {
+    $("customCss").textContent = data.css || "";
+    if (on("customTop")) injectHtml($("customTop"), data.htop);
+    if (on("customBottom")) injectHtml($("customBottom"), data.hbot);
+  }
+}
+
+// ---- Čas, beaty, oběd (počítá prohlížeč; vypnuté se nepočítají) ----
+function lunchParts() {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(UI.lunchTime || "11:40");
+  return m ? [Number(m[1]), Number(m[2])] : [11, 40];
+}
+function toBeats(d) {
+  const utc = d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+  return Math.floor(((utc + 1) * 1000) / 24) % 1000;
+}
+function nextLunchTarget(now) {
+  const [h, m] = lunchParts();
+  let t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
+  if (now >= t) t = new Date(t.getTime() + 24 * 3600 * 1000);
+  if (UI.lunchWeekdays) while (t.getDay() === 0 || t.getDay() === 6) t = new Date(t.getTime() + 24 * 3600 * 1000);
+  return t;
+}
+function fmtHMS(ms) {
+  if (ms <= 0) return "00:00:00";
+  const s = Math.floor(ms / 1000);
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map(x => String(x).padStart(2, "0")).join(":");
+}
+function fmtDHMS(ms) {
+  if (ms <= 0) return "00:00:00";
+  const s = Math.floor(ms / 1000), days = Math.floor(s / 86400);
+  const hms = fmtHMS((s % 86400) * 1000);
+  if (days > 0) return `${days} ${days === 1 ? "den" : (days <= 4 ? "dny" : "dní")} ${hms}`;
+  return hms;
+}
+function tick() {
+  const now = new Date();
+  LAST.clock = now.toLocaleString("cs-CZ");
+  if (on("clock")) $("clock").textContent = LAST.clock;
+  if (on("stardate")) $("stardate").textContent = "Hvězdné datum: " + ((now.getFullYear() - 2000) * 1000 + now.getMonth() * 83 + now.getDate());
+  if (on("beats")) $("internetTime").textContent = UI.beatsLabel + ": " + String(toBeats(now)).padStart(3, "0") + " beatů";
+  if (on("lunchBeats") || on("lunch")) {
+    const t = nextLunchTarget(now);
+    if (on("lunchBeats")) $("lunchBeats").textContent = "Oběd je ve " + toBeats(t) + " beatech";
+    if (on("lunch")) $("obed").textContent = UI.lunchLabel + ": " + fmtHMS(t - now);
+  }
+  if (on("odpocty")) renderCountdowns();
+  bindValues();
+}
+
+// ---- Data z ESP ----
 async function updateData() {
   try {
     const t = await fetch("/api/temp").then(r => r.json());
-    // minutový průměr
-    const temp = (t.temperature !== undefined && !isNaN(t.temperature)) ? Number(t.temperature) : NaN;
-    document.getElementById("temperature").innerText = isNaN(temp) ? '--' : temp.toFixed(1);
-    document.title = "IT teploměr - " + (isNaN(temp) ? "--" : temp.toFixed(1)) + "°C";
-
-    // delta 1h
-    const d = (t.delta1h !== undefined && !isNaN(t.delta1h)) ? Number(t.delta1h) : NaN;
-    const sign = isNaN(d) ? "" : (d > 0 ? "+" : "");
-    document.getElementById("delta").innerText = "Δ poslední hodina: " + (isNaN(d) ? "--" : (sign + d.toFixed(1))) + " °C";
-
-    // vlhkost (jen čidla, která ji měří – DHT11)
+    const temp = (t.temperature !== undefined && t.temperature > -100) ? Number(t.temperature) : NaN;
+    LAST.temperature = isNaN(temp) ? "--" : temp.toFixed(1);
+    $("temperature").textContent = LAST.temperature;
+    document.title = UI.title + " - " + LAST.temperature + "°C";
+    const d = (t.delta1h !== undefined && t.delta1h !== null && !isNaN(t.delta1h)) ? Number(t.delta1h) : NaN;
+    LAST.delta = isNaN(d) ? "--" : ((d > 0 ? "+" : "") + d.toFixed(1));
+    if (on("delta")) $("delta").textContent = "Δ poslední hodina: " + LAST.delta + " °C";
     const hasHum = (t.humidity !== undefined);
-    document.getElementById("humidityRow").style.display = hasHum ? "block" : "none";
+    $("humidityRow").style.display = (hasHum && on("humidity")) ? "block" : "none";
     if (hasHum) {
       const h = (t.humidity === null) ? NaN : Number(t.humidity);
-      document.getElementById("humidity").innerText = isNaN(h) ? '--' : h.toFixed(0);
+      LAST.humidity = isNaN(h) ? "--" : h.toFixed(0);
+      $("humidity").textContent = LAST.humidity;
     }
-
-    // meme
-    const m = await fetch("/api/meme").then(r => r.json());
-    document.getElementById("meme").src = m.meme;
-
-  } catch (e) {
-    document.title = "IT teploměr - --°C";
-    console.error("Chyba:", e);
-  }
+    if (on("meme")) {
+      const m = await fetch("/api/meme").then(r => r.json());
+      if ($("meme").src !== m.meme) $("meme").src = m.meme;
+    }
+    bindValues();
+  } catch (e) { document.title = UI.title + " - --°C"; console.error(e); }
 }
-setInterval(updateData, 5000); updateData();  // klidně nech 5 s, mění se jen když /api/temp “commitne” minutu
-
 async function updateBTC() {
   try {
     const p = await fetch("/api/btc").then(r => r.json());
     if (p && p.usd && p.czk) {
-      document.getElementById("btc_usd").innerText = Number(p.usd).toLocaleString("en-US", {maximumFractionDigits:0});
-      document.getElementById("btc_czk").innerText = Number(p.czk).toLocaleString("cs-CZ", {maximumFractionDigits:0});
+      $("btc_usd").textContent = Number(p.usd).toLocaleString("en-US", { maximumFractionDigits: 0 });
+      $("btc_czk").textContent = Number(p.czk).toLocaleString("cs-CZ", { maximumFractionDigits: 0 });
     }
-  } catch(e){ console.error(e); }
+  } catch (e) { console.error(e); }
 }
-setInterval(updateBTC, 3600000); updateBTC(); // 1 hodina
-
 async function updateCitace() {
   try {
     const res = await fetch("/api/citace").then(r => r.json());
-    if (res && res.quote) {
-      document.getElementById("citace").innerText = "„" + res.quote + "“";
-    }
-  } catch(e){ console.error(e); }
-}
-setInterval(updateCitace, 3600000); updateCitace(); // 1 hodina
-
-function drawChart(data) {
-  const c = document.getElementById("graph");
-  const ctx = c.getContext("2d");
-  ctx.clearRect(0, 0, c.width, c.height);
-
-  const filtered = data.filter(n => n !== 0 && !isNaN(n) && n > -100);
-  if (filtered.length < 2) return;
-
-  const minTemp = Math.floor(Math.min(...filtered));
-  const maxTemp = Math.ceil(Math.max(...filtered));
-  const padding = 1;
-  const yMin = minTemp - padding;
-  const yMax = maxTemp + padding;
-  const yRange = yMax - yMin;
-
-  ctx.strokeStyle = "#444";
-  ctx.fillStyle = "#aaa";
-  ctx.font = "14px Arial";
-  ctx.textAlign = "left";
-  const yStep = Math.ceil(yRange / 6);
-
-  for (let y = yMin; y <= yMax; y += yStep) {
-    const yPos = c.height - ((y - yMin) / yRange) * c.height;
-    ctx.beginPath();
-    ctx.moveTo(0, yPos);
-    ctx.lineTo(c.width, yPos);
-    ctx.stroke();
-    ctx.fillText(y + "°C", 5, yPos - 5);
-  }
-
-  ctx.strokeStyle = "#00d1b2";
-  ctx.beginPath();
-  const sx = c.width / (filtered.length - 1);
-  filtered.forEach((t, i) => {
-    const x = i * sx;
-    const y = c.height - ((t - yMin) / yRange) * c.height;
-    if (!isNaN(y)) {
-      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
-    }
-  });
-  ctx.stroke();
-
-  const now = new Date();
-  ctx.fillStyle = "#aaa";
-  ctx.textAlign = "center";
-
-  let labelStep;
-  if (filtered.length <= 60) labelStep = 5;
-  else if (filtered.length <= 720) labelStep = 60;
-  else labelStep = 180;
-
-  for (let i = 0; i < filtered.length; i += labelStep) {
-    const past = new Date(now.getTime() - (filtered.length - 1 - i) * 5 * 1000);
-    let label = "";
-
-    if (filtered.length <= 60) {
-      label = past.getSeconds().toString().padStart(2, "0") + "s";
-    } else if (filtered.length <= 720) {
-      label = past.getHours().toString().padStart(2, "0") + ":" +
-              past.getMinutes().toString().padStart(2, "0");
-    } else {
-      label = past.getHours().toString().padStart(2, "0") + ":00";
-    }
-    const x = i * sx;
-    ctx.fillText(label, x, c.height - 5);
-  }
+    if (res && res.quote) $("citace").textContent = "„" + res.quote + "“";
+  } catch (e) { console.error(e); }
 }
 
-// Odpočet do oběda (každý den 11:40 místního času)
-function nextLunchTarget(now) {
-  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 11, 40, 0, 0);
-  return (now >= target) ? new Date(target.getTime() + 24*3600*1000) : target;
-}
-function fmtHMS(ms) {
-  if (ms <= 0) return "00:00:00";
-  const totalSec = Math.floor(ms / 1000);
-  const hh = String(Math.floor(totalSec / 3600)).padStart(2,"0");
-  const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2,"0");
-  const ss = String(totalSec % 60).padStart(2,"0");
-  return `${hh}:${mm}:${ss}`;
-}
-function fmtDHMS(ms) {
-  if (ms <= 0) return "00:00:00";
-  const totalSec = Math.floor(ms / 1000);
-  const days = Math.floor(totalSec / 86400);
-  const rem  = totalSec % 86400;
-  const hh   = String(Math.floor(rem / 3600)).padStart(2,"0");
-  const mm   = String(Math.floor((rem % 3600) / 60)).padStart(2,"0");
-  const ss   = String(rem % 60).padStart(2,"0");
-  if (days > 0) {
-    const dWord = (days === 1 ? "den" : (days >= 2 && days <= 4 ? "dny" : "dní"));
-    return `${days} ${dWord} ${hh}:${mm}:${ss}`;
-  }
-  return `${hh}:${mm}:${ss}`;
-}
-function updateLunchCountdown() {
-  const now = new Date();
-  const t = nextLunchTarget(now);
-  const diff = t.getTime() - now.getTime();
-  const el = document.getElementById("obed");
-  if (el) el.textContent = "Oběd bude za: " + fmtHMS(diff);
-}
-setInterval(updateLunchCountdown, 1000);
-updateLunchCountdown();
+// ---- Odpočty: start (ISO), repeat:"yearly", easter:<posun dní od Velikonoční neděle> ----
 let countdownList = [];
-let currentEvent = null;
-let currentStartMs = null;
-let currentEndMs = null;
-
-// Parse začátku: podporujeme víc klíčů a formátů (ISO s 'Z' / +offset i číslo epoch)
+function easterSunday(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
 function parseStartMs(item) {
-  if (!item) return NaN;
-  // preferované klíče
   const keys = ["start", "start_utc", "startISO", "datetime", "time", "iso", "ts", "epoch"];
-  let v;
-  for (const k of keys) {
-    if (item[k] !== undefined) { v = item[k]; break; }
-  }
+  let v; for (const k of keys) if (item[k] !== undefined) { v = item[k]; break; }
   if (v === undefined) return NaN;
-  if (typeof v === "number") return (v > 1e12 ? v : v * 1000); // epoch ms/s
-  const d = new Date(v);
-  if (!isNaN(d.getTime())) return d.getTime();          // ISO string
-  // fallback: pokud někdo dá epoch v sekundách jako string
-  const n = Number(v);
-  if (!isNaN(n)) return (n > 1e12 ? n : n * 1000);
+  if (typeof v === "number") return v > 1e12 ? v : v * 1000;
+  const d = new Date(v); if (!isNaN(d.getTime())) return d.getTime();
+  const n = Number(v); return isNaN(n) ? NaN : (n > 1e12 ? n : n * 1000);
+}
+function nextOccurrenceMs(item, nowMs) {
+  const now = new Date(nowMs);
+  if (item.easter !== undefined) {
+    for (let y = now.getFullYear(); y <= now.getFullYear() + 1; y++) {
+      const e = easterSunday(y); e.setDate(e.getDate() + Number(item.easter));
+      if (e.getTime() > nowMs) return e.getTime();
+    }
+    return NaN;
+  }
+  const s = parseStartMs(item);
+  if (isNaN(s) || item.repeat !== "yearly" || s > nowMs) return s;
+  const d = new Date(s);
+  for (let y = now.getFullYear(); y <= now.getFullYear() + 1; y++) {
+    const t = new Date(y, d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), 0, 0).getTime();
+    if (t > nowMs) return t;
+  }
   return NaN;
 }
-
-function parseEndMs(item) {
-  if (!item) return NaN;
-  if (item.end !== undefined) {
-    if (typeof item.end === "number") return item.end;
-    const d = new Date(item.end);
-    if (!isNaN(d.getTime())) return d.getTime();
-  }
-  if (item.durationMinutes !== undefined) {
-    const start = parseStartMs(item);
-    if (!isNaN(start)) return start + Number(item.durationMinutes) * 60000;
-  }
-  return NaN; // není-li definováno, bereme jen start
-}
-
-function normalizeList(raw) {
-  // JSON může být pole, nebo {events:[...]}
-  if (Array.isArray(raw)) return raw;
-  if (raw && Array.isArray(raw.events)) return raw.events;
-  return [];
-}
-
-// vyber nejbližší budoucí
-function pickNextEvent(list) {
+function renderCountdowns() {
+  const el = $("countdownEvents");
   const now = Date.now();
-  let best = null;
-  let bestStart = Infinity;
-  for (const it of list) {
-    const s = parseStartMs(it);
-    if (!isNaN(s) && s > now && s < bestStart) {
-      best = it; bestStart = s;
-    }
-  }
-  if (best) {
-    currentEvent = best;
-    currentStartMs = parseStartMs(best);
-    currentEndMs = parseEndMs(best);
-    return true;
-  }
-  return false;
+  const up = countdownList.map(it => ({ it, s: nextOccurrenceMs(it, now) }))
+    .filter(e => !isNaN(e.s) && e.s > now).sort((a, b) => a.s - b.s)
+    .slice(0, Math.max(1, Number(UI.countdownCount) || 3));
+  if (!up.length) { el.textContent = "🗓️ Žádná příští událost"; return; }
+  el.textContent = up.map((e, i) => `${i === 0 ? "⏳" : "➡️"} ${e.it.title || "Událost"}: ${fmtDHMS(e.s - now)}`).join("\n");
 }
-
-function getUpcomingEvents(list, nowMs) {
-  const out = [];
-  for (const it of list) {
-    const s = parseStartMs(it);
-    if (!isNaN(s) && s > nowMs) out.push({ item: it, startMs: s });
-  }
-  out.sort((a, b) => a.startMs - b.startMs);
-  return out;
-}
-
-function renderGenericCountdown() {
-  const el = document.getElementById("countdownEvents");
-  if (!el) return;
-  if ((!currentEvent || !currentStartMs) && !pickNextEvent(countdownList)) {
-    el.textContent = "🗓️ Žádná příští událost";
-    return;
-  }
-
-  const now = Date.now();
-  const diff = currentStartMs - now;
-  let firstLine = "";
-  const title = currentEvent.title || "Událost";
-  if (diff > 0) {
-    firstLine = `⏳ ${title}: ${fmtDHMS(diff)}`;
-  } else {
-    // po začátku: pokud je definovaný konec, ukaz 'Probíhá'; jinak přejdi na další
-    if (!isNaN(currentEndMs) && now < currentEndMs) {
-      firstLine = `🟢 ${title}: probíhá`;
-    } else {
-      // vyber další z již nacachovaného listu, ať to hned přepne
-      if (!pickNextEvent(countdownList)) {
-        el.textContent = "🗓️ Žádná příští událost";
-        return;
-      }
-      renderGenericCountdown();
-      return;
-    }
-  }
-
-  const lines = [firstLine];
-  const cutoff = (currentStartMs > now) ? currentStartMs : now;
-  const nextTwo = getUpcomingEvents(countdownList, now)
-    .filter(e => e.startMs > cutoff)
-    .slice(0, 2);
-
-  for (const ev of nextTwo) {
-    const t = ev.item.title || "Událost";
-    lines.push(`➡️ ${t}: ${fmtDHMS(ev.startMs - now)}`);
-  }
-  el.textContent = lines.join("\n");
-}
-
 async function loadCountdowns() {
   try {
-    // proxy přes ESP kvůli CORS + máme 1h cache na backendu
     const data = await fetch("/api/odpocty?ts=" + Date.now()).then(r => r.json());
-    countdownList = normalizeList(data);
-
-    // seřadit pro jistotu podle startu
-    countdownList.sort((a,b) => parseStartMs(a) - parseStartMs(b));
-
-    // vyber nejbližší
-    pickNextEvent(countdownList);
-  } catch(e) {
-    console.error("odpocty load fail:", e);
-  }
+    countdownList = Array.isArray(data) ? data : (data && Array.isArray(data.events) ? data.events : []);
+  } catch (e) { console.error("odpocty:", e); }
 }
 
-// refresh UI každou sekundu, data každou hodinu (stejný rytmus jako BTC/citace)
-setInterval(renderGenericCountdown, 1000);
-setInterval(loadCountdowns, 3600000);
-loadCountdowns();
-renderGenericCountdown();
-
+// ---- Start: nejdřív načíst vzhled, pak spustit jen zapnuté části ----
+(async () => {
+  try { applyUi(await fetch("/api/ui").then(r => r.json())); } catch (e) { applyUi(null); }
+  tick(); setInterval(tick, 1000);
+  updateData(); setInterval(updateData, 5000);
+  if (on("btc")) { updateBTC(); setInterval(updateBTC, 3600000); }
+  if (on("citace")) { updateCitace(); setInterval(updateCitace, 3600000); }
+  if (on("odpocty")) { await loadCountdowns(); setInterval(loadCountdowns, 3600000); }
+})();
 </script></body></html>
 )rawliteral";
 
@@ -746,6 +630,7 @@ void saveComfortToEEPROM() {
 }
 void loadComfortFromEEPROM() {
   uint8_t storedType = EEPROM.read(EEPROM_SENSOR_TYPE);
+  deviceWasConfigured = (storedType != 0xFF);
   if (storedType == SENSOR_DS18B20 || storedType == SENSOR_NTC || storedType == SENSOR_DHT11) {
     sensorType = storedType;
   } else {
@@ -780,11 +665,21 @@ void saveURLConfig() {
   prefs.end();
 }
 
+void saveURLConfig();
 void loadURLConfig() {
+  bool opened = prefs.begin("urlcfg", true);
+  bool hasUrls = opened && prefs.isKey("citace");
+  if (opened) prefs.end();
+  if (!hasUrls) {
+    // první start této verze: starší zařízení drží původní citace/odpočty, nové dostane vzory
+    citaceURL = deviceWasConfigured ? String(LEGACY_CITACE_URL) : String(DEFAULT_CITACE_URL);
+    odpoctyURL = deviceWasConfigured ? String(LEGACY_ODP_URL) : String(DEFAULT_ODP_URL);
+    saveURLConfig();
+  }
   if (!prefs.begin("urlcfg", true)) return;
   String m = prefs.getString("meme", String(GITHUB_BASE_URL));
-  String c = prefs.getString("citace", String(DEFAULT_CITACE_URL));
-  String o = prefs.getString("odpocty", String(DEFAULT_ODP_URL));
+  String c = prefs.getString("citace", citaceURL);
+  String o = prefs.getString("odpocty", odpoctyURL);
   String mode = prefs.getString("avg_mode", "1m");
   int customSec = prefs.getInt("avg_custom_sec", 60);
   prefs.end();
@@ -1011,7 +906,11 @@ void handleStatus() {
   doc["ip"] = WiFi.localIP().toString();
   doc["mac"] = WiFi.macAddress();
   doc["rssi"] = WiFi.RSSI();
+  doc["ssid"] = WiFi.SSID();
+  doc["setupAP"] = apActive;
 #endif
+  doc["updateState"] = updState;
+  doc["updateLatest"] = updLatest;
   doc["comfortMin"] = comfortMin;
   doc["comfortMax"] = comfortMax;
   doc["calibration"] = calibration;
@@ -1047,12 +946,22 @@ void handleSetComfort() {
   }
 }
 
+void applyMainConfig(JsonDocument& doc);
 void handleSetConfig() {
   if (!requireAuth()) return;
   if (server.method() == HTTP_POST) {
-    StaticJsonDocument<1024> doc;
+    DynamicJsonDocument doc(2048);
     DeserializationError err = deserializeJson(doc, server.arg("plain"));
     if (err) return server.send(400, "application/json", "{\"error\":\"Bad JSON\"}");
+    applyMainConfig(doc);
+    server.send(200, "application/json", "{\"status\":\"updated\"}");
+  } else {
+    server.send(405, "application/json", "{\"error\":\"Method Not Allowed\"}");
+  }
+}
+
+void applyMainConfig(JsonDocument& doc) {
+  {
     comfortMin = doc["comfortMin"] | comfortMin;
     comfortMax = doc["comfortMax"] | comfortMax;
     calibration = doc["calibration"] | calibration;
@@ -1112,15 +1021,20 @@ void handleSetConfig() {
     saveURLConfig();
     saveAuthConfig();
     saveSensorConfig();
-    server.send(200, "application/json", "{\"status\":\"updated\"}");
-  } else {
-    server.send(405, "application/json", "{\"error\":\"Method Not Allowed\"}");
   }
 }
 
+void fillMainConfig(JsonObject doc, bool withPass);
 void handleGetConfig() {
   if (!requireAuth()) return;
-  StaticJsonDocument<1024> doc;
+  DynamicJsonDocument doc(2048);
+  fillMainConfig(doc.to<JsonObject>(), true);
+  String json;
+  serializeJson(doc, json);
+  server.send(200, "application/json", json);
+}
+
+void fillMainConfig(JsonObject doc, bool withPass) {
   doc["comfortMin"] = comfortMin;
   doc["comfortMax"] = comfortMax;
   doc["calibration"] = calibration;
@@ -1131,7 +1045,7 @@ void handleGetConfig() {
   doc["tempAvgMode"] = tempAvgMode;
   doc["tempAvgCustomSec"] = tempAvgCustomSec;
   doc["adminUser"] = webAdminUser;
-  doc["adminPass"] = webAdminPass;
+  if (withPass) doc["adminPass"] = webAdminPass;
   doc["ntcSeriesResistor"] = ntcSeriesResistor;
   doc["ntcNominalResistance"] = ntcNominalResistance;
   doc["ntcNominalTemperature"] = ntcNominalTemperature;
@@ -1139,9 +1053,6 @@ void handleGetConfig() {
   doc["ntcVRef"] = ntcVRef;
   doc["ntcAdcMax"] = ntcAdcMax;
   doc["ntcWiring"] = ntcWiring;
-  String json;
-  serializeJson(doc, json);
-  server.send(200, "application/json", json);
 }
 
 void handleClearHistory() {
@@ -1189,8 +1100,11 @@ bool httpsGET(const char* url, String& payload) {
   SecureClient client;
   client.setTimeout(12000);
   client.setInsecure();  // pokud chceš pevný cert, můžeme doplnit root CA
+  PlainClient plain;
   HTTPClient https;
-  if (!https.begin(client, url)) return false;
+  https.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  bool isHttps = strncmp(url, "https://", 8) == 0;
+  if (!(isHttps ? https.begin(client, url) : https.begin(plain, url))) return false;
   int code = https.GET();
   if (code == 200) {
     payload = https.getString();
@@ -1203,6 +1117,10 @@ bool httpsGET(const char* url, String& payload) {
 
 // --- BTC ceny (cache 60 s) ---
 void handleBTC() {
+  if (!uiBtc) {
+    server.send(200, "application/json", "{\"disabled\":true}");
+    return;
+  }
   unsigned long now = millis();
   if (now - lastBTCFetch > 3600000 || isnan(btcUSD) || isnan(btcCZK)) {
     String body;
@@ -1227,6 +1145,10 @@ void handleBTC() {
 
 // --- Citace (cache 60 s; náhodná řádka) ---
 void handleCitace() {
+  if (!uiCitace) {
+    server.send(200, "application/json", "{\"disabled\":true}");
+    return;
+  }
   unsigned long now = millis();
   if (now - lastQuoteFetch > 3600000 || cachedQuote.length() == 0) {
     String txt;
@@ -1279,6 +1201,10 @@ void handleCitace() {
 }
 
 void handleOdpocty() {
+  if (!uiOdpocty) {
+    server.send(200, "application/json", "{\"events\":[]}");
+    return;
+  }
   unsigned long now = millis();
   // Cache 1 hodina (stejně jako BTC/citace)
   if (now - lastOdpoctyFetch > 3600000UL || odpoctyCache.length() == 0) {
@@ -1294,6 +1220,614 @@ void handleOdpocty() {
     server.send(200, "application/json", odpoctyCache);
   }
 }
+
+
+// ============================================================================
+//  Pomocné: bool z JSON (true/false i 1/0), bezpečně s výchozí hodnotou
+// ============================================================================
+bool jsonBool(JsonVariantConst v, bool def) {
+  if (v.isNull()) return def;
+  if (v.is<bool>()) return v.as<bool>();
+  if (v.is<int>()) return v.as<int>() != 0;
+  if (v.is<const char*>()) {
+    String s = v.as<const char*>();
+    return s == "1" || s == "true" || s == "on";
+  }
+  return def;
+}
+
+// ============================================================================
+//  Vzhled stránky (ukládá se v NVS "uicfg"; výchozí hodnoty má dashboard v JS)
+// ============================================================================
+#define UI_CFG_MAX 2000
+#define UI_TEXT_MAX 3000
+String uiCfgJson = "{}";
+String uiCss = "";
+String uiHtop = "";
+String uiHbot = "";
+
+void parseUiFlags() {
+  DynamicJsonDocument d(3072);
+  if (deserializeJson(d, uiCfgJson)) {
+    uiBtc = uiCitace = uiOdpocty = true;
+    return;
+  }
+  uiBtc = jsonBool(d["show"]["btc"], true);
+  uiCitace = jsonBool(d["show"]["citace"], true);
+  uiOdpocty = jsonBool(d["show"]["odpocty"], true);
+}
+
+void loadUiConfig() {
+  if (prefs.begin("uicfg", true)) {
+    uiCfgJson = prefs.getString("cfg", "{}");
+    uiCss = prefs.getString("css", "");
+    uiHtop = prefs.getString("htop", "");
+    uiHbot = prefs.getString("hbot", "");
+    prefs.end();
+  }
+  if (uiCfgJson.length() == 0) uiCfgJson = "{}";
+  parseUiFlags();
+}
+
+void saveUiConfig() {
+  if (!prefs.begin("uicfg", false)) return;
+  prefs.putString("cfg", uiCfgJson);
+  prefs.putString("css", uiCss);
+  prefs.putString("htop", uiHtop);
+  prefs.putString("hbot", uiHbot);
+  prefs.end();
+}
+
+// Vrátí "" když OK, jinak popis chyby.
+String applyUiJson(JsonVariantConst v) {
+  if (v.isNull()) return "";
+  String cfg = "{}";
+  if (!v["cfg"].isNull()) {
+    cfg = "";
+    serializeJson(v["cfg"], cfg);
+  }
+  String css = v["css"] | "";
+  String htop = v["htop"] | "";
+  String hbot = v["hbot"] | "";
+  if (cfg.length() > UI_CFG_MAX) return "Konfigurace vzhledu je moc dlouhá";
+  if (css.length() > UI_TEXT_MAX || htop.length() > UI_TEXT_MAX || hbot.length() > UI_TEXT_MAX)
+    return "Vlastní CSS/HTML může mít nejvýš 3000 znaků na pole";
+  uiCfgJson = cfg;
+  uiCss = css;
+  uiHtop = htop;
+  uiHbot = hbot;
+  saveUiConfig();
+  parseUiFlags();
+  return "";
+}
+
+void fillUi(JsonObject o) {
+  o["cfg"] = serialized(uiCfgJson);
+  o["css"] = uiCss;
+  o["htop"] = uiHtop;
+  o["hbot"] = uiHbot;
+}
+
+void handleUiGet() {
+  DynamicJsonDocument doc(16384);
+  fillUi(doc.to<JsonObject>());
+  String json;
+  serializeJson(doc, json);
+  server.send(200, "application/json", json);
+}
+
+void handleUiPost() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(16384);
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"error\":\"Bad JSON\"}");
+    return;
+  }
+  String err = applyUiJson(doc.as<JsonVariantConst>());
+  if (err.length()) {
+    DynamicJsonDocument out(256);
+    out["error"] = err;
+    String json;
+    serializeJson(out, json);
+    server.send(400, "application/json", json);
+    return;
+  }
+  // vypnuté zdroje už nestahovat, zapnuté načíst znovu
+  cachedQuote = "";
+  odpoctyCache = "";
+  lastQuoteFetch = 0;
+  lastOdpoctyFetch = 0;
+  server.send(200, "application/json", "{\"status\":\"updated\"}");
+}
+
+// ============================================================================
+//  Aktualizace firmware z GitHubu (firmware/manifest.json)
+// ============================================================================
+#ifndef UPDATE_REPO
+#define UPDATE_REPO "marek9336/SIKO_teplomer"
+#endif
+#define DEFAULT_MANIFEST_URL "https://raw.githubusercontent.com/" UPDATE_REPO "/refs/heads/main/firmware/manifest.json"
+
+bool updAutoCheck = true;
+bool updAutoInstall = false;
+int updHour = 3;        // hodina automatické instalace (místní čas), -1 = kdykoli
+int updIntervalH = 24;  // jak často hledat
+String updManifestURL = DEFAULT_MANIFEST_URL;
+String updLatestURL = "";
+String updLatestSha = "";
+uint32_t updLatestSize = 0;
+String updNotes = "";
+String updLastError = "";
+unsigned long updLastCheckAt = 0;  // millis (0 = ještě nikdy)
+time_t updLastCheckEpoch = 0;
+int updProgress = 0;
+bool updCheckRequested = false;
+bool updInstallRequested = false;
+
+String boardKey() {
+#if CONFIG_IDF_TARGET_ESP32P4
+  esp_chip_info_t ci;
+  esp_chip_info(&ci);
+  return ci.revision < 300 ? "esp32p4-rev1" : "esp32p4";
+#elif CONFIG_IDF_TARGET_ESP32C3
+  return "esp32c3";
+#else
+  return CONFIG_IDF_TARGET;
+#endif
+}
+
+// porovná "1.2.10" vs "1.2.9": >0 když a je novější
+int cmpVersion(const String& a, const String& b) {
+  int ia = 0, ib = 0;
+  for (int part = 0; part < 4; part++) {
+    long va = 0, vb = 0;
+    while (ia < (int)a.length() && isDigit(a[ia])) va = va * 10 + (a[ia++] - '0');
+    while (ib < (int)b.length() && isDigit(b[ib])) vb = vb * 10 + (b[ib++] - '0');
+    if (va != vb) return va > vb ? 1 : -1;
+    while (ia < (int)a.length() && !isDigit(a[ia])) ia++;
+    while (ib < (int)b.length() && !isDigit(b[ib])) ib++;
+  }
+  return 0;
+}
+
+void loadUpdateConfig() {
+  if (!prefs.begin("updcfg", true)) return;
+  updAutoCheck = prefs.getBool("auto", true);
+  updAutoInstall = prefs.getBool("inst", false);
+  updHour = prefs.getInt("hour", 3);
+  updIntervalH = prefs.getInt("ivl", 24);
+  String u = prefs.getString("url", DEFAULT_MANIFEST_URL);
+  prefs.end();
+  u.trim();
+  if (u.length() > 0) updManifestURL = u;
+  if (updHour < -1 || updHour > 23) updHour = 3;
+  if (updIntervalH < 1 || updIntervalH > 720) updIntervalH = 24;
+}
+
+void saveUpdateConfig() {
+  if (!prefs.begin("updcfg", false)) return;
+  prefs.putBool("auto", updAutoCheck);
+  prefs.putBool("inst", updAutoInstall);
+  prefs.putInt("hour", updHour);
+  prefs.putInt("ivl", updIntervalH);
+  prefs.putString("url", updManifestURL);
+  prefs.end();
+}
+
+void applyUpdateJson(JsonVariantConst v) {
+  if (v.isNull()) return;
+  updAutoCheck = jsonBool(v["autoCheck"], updAutoCheck);
+  updAutoInstall = jsonBool(v["autoInstall"], updAutoInstall);
+  int h = v["hour"] | updHour;
+  int ivl = v["intervalH"] | updIntervalH;
+  String url = v["manifestURL"] | updManifestURL;
+  url.trim();
+  if (h >= -1 && h <= 23) updHour = h;
+  if (ivl >= 1 && ivl <= 720) updIntervalH = ivl;
+  if (url.length() > 0) updManifestURL = url;
+  saveUpdateConfig();
+}
+
+void fillUpdateConfig(JsonObject o) {
+  o["autoCheck"] = updAutoCheck;
+  o["autoInstall"] = updAutoInstall;
+  o["hour"] = updHour;
+  o["intervalH"] = updIntervalH;
+  o["manifestURL"] = updManifestURL;
+}
+
+bool checkForUpdate() {
+  updState = "checking";
+  updLastCheckAt = millis() | 1;
+  time(&updLastCheckEpoch);
+  String body;
+  if (!httpsGET(updManifestURL.c_str(), body)) {
+    updState = "error";
+    updLastError = "Manifest se nepodařilo stáhnout";
+    return false;
+  }
+  DynamicJsonDocument m(6144);
+  if (deserializeJson(m, body)) {
+    updState = "error";
+    updLastError = "Manifest není platný JSON";
+    return false;
+  }
+  String key = boardKey();
+  JsonVariantConst b = m["boards"][key];
+  if (b.isNull()) {
+    updState = "error";
+    updLastError = "Manifest nemá firmware pro tuto desku (" + key + ")";
+    return false;
+  }
+  updLatest = b["version"] | "";
+  updLatestURL = b["url"] | "";
+  updLatestSha = b["sha256"] | "";
+  updLatestSize = b["size"] | 0;
+  updNotes = m["notes"] | "";
+  if (updLatestURL.length() > 0 && !updLatestURL.startsWith("http")) {
+    // relativní cesta vůči manifestu
+    updLatestURL = updManifestURL.substring(0, updManifestURL.lastIndexOf('/') + 1) + updLatestURL;
+  }
+  updLastError = "";
+  updState = (updLatest.length() && cmpVersion(updLatest, FW_VERSION) > 0) ? "available" : "uptodate";
+  Serial.printf("[UPD] %s: aktualni %s, nejnovejsi %s\n", updState.c_str(), FW_VERSION, updLatest.c_str());
+  return true;
+}
+
+bool installUpdate() {
+  if (updLatestURL.length() == 0) {
+    updState = "error";
+    updLastError = "Není známá adresa firmware, nejdřív zkontroluj aktualizace";
+    return false;
+  }
+  updState = "installing";
+  updProgress = 0;
+  Serial.printf("[UPD] Stahuji %s\n", updLatestURL.c_str());
+
+  SecureClient secure;
+  secure.setInsecure();
+  PlainClient plain;
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(20000);
+  bool begun = updLatestURL.startsWith("https") ? http.begin(secure, updLatestURL) : http.begin(plain, updLatestURL);
+  if (!begun) {
+    updState = "error";
+    updLastError = "Nelze otevřít adresu firmware";
+    return false;
+  }
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    updState = "error";
+    updLastError = "Stažení firmware selhalo (HTTP " + String(code) + ")";
+    return false;
+  }
+  int len = http.getSize();
+  if (len <= 0 && updLatestSize > 0) len = updLatestSize;
+
+  const esp_partition_t* part = esp_ota_get_next_update_partition(NULL);
+  if (part == NULL || (len > 0 && (uint32_t)len > part->size)) {
+    http.end();
+    updState = "error";
+    updLastError = part == NULL ? "Chybí OTA oddíl" : "Firmware je větší než OTA oddíl";
+    return false;
+  }
+  esp_ota_handle_t h = 0;
+  if (esp_ota_begin(part, len > 0 ? (size_t)len : OTA_SIZE_UNKNOWN, &h) != ESP_OK) {
+    http.end();
+    updState = "error";
+    updLastError = "esp_ota_begin selhal";
+    return false;
+  }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+  auto* stream = http.getStreamPtr();
+  static uint8_t buf[2048];
+  size_t total = 0;
+  unsigned long lastData = millis();
+  String err = "";
+  while (len <= 0 || total < (size_t)len) {
+    size_t avail = stream->available();
+    if (avail) {
+      int r = stream->readBytes(buf, avail > sizeof(buf) ? sizeof(buf) : avail);
+      if (r <= 0) continue;
+      if (total == 0) {
+        if (buf[0] != 0xE9) { err = "Soubor není firmware ESP"; break; }
+#ifdef FW_CHIP_ID
+        if (r >= 14 && ((int)buf[12] | ((int)buf[13] << 8)) != FW_CHIP_ID) { err = "Firmware je pro jiný čip"; break; }
+#endif
+      }
+      if (esp_ota_write(h, buf, r) != ESP_OK) { err = "Zápis do flash selhal"; break; }
+      mbedtls_sha256_update(&sha, buf, r);
+      total += r;
+      lastData = millis();
+      if (len > 0) updProgress = (int)(total * 100 / (size_t)len);
+    } else {
+      if (!http.connected() && len <= 0) break;
+      if (millis() - lastData > 20000UL) { err = "Stahování se zaseklo"; break; }
+      delay(2);
+    }
+  }
+  http.end();
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&sha, digest);
+  mbedtls_sha256_free(&sha);
+
+  if (err.length() == 0 && len > 0 && total != (size_t)len) err = "Neúplné stažení";
+  if (err.length() == 0 && updLatestSha.length() == 64) {
+    char hex[65];
+    for (int i = 0; i < 32; i++) sprintf(hex + i * 2, "%02x", digest[i]);
+    if (!updLatestSha.equalsIgnoreCase(String(hex))) err = "Kontrolní součet SHA-256 nesedí";
+  }
+  if (err.length() == 0 && esp_ota_end(h) != ESP_OK) err = "Ověření obrazu selhalo";
+  else if (err.length()) esp_ota_abort(h);
+  if (err.length() == 0 && esp_ota_set_boot_partition(part) != ESP_OK) err = "Nelze aktivovat nový oddíl";
+  if (err.length()) {
+    updState = "error";
+    updLastError = err;
+    Serial.printf("[UPD] Chyba: %s\n", err.c_str());
+    return false;
+  }
+  updState = "restarting";
+  updProgress = 100;
+  Serial.println("[UPD] Hotovo, restartuji");
+  delay(800);
+  ESP.restart();
+  return true;
+}
+
+void updateLoop() {
+  if (updCheckRequested) {
+    updCheckRequested = false;
+    checkForUpdate();
+  }
+  if (updInstallRequested) {
+    updInstallRequested = false;
+    if (updState != "available") checkForUpdate();
+    if (updState == "available") installUpdate();
+    return;
+  }
+  if (!netConnected) return;
+  if (updAutoCheck) {
+    unsigned long ivl = (unsigned long)updIntervalH * 3600000UL;
+    bool due = (updLastCheckAt == 0) ? (millis() > 120000UL) : (millis() - updLastCheckAt >= ivl);
+    if (due) checkForUpdate();
+  }
+  if (updAutoInstall && updState == "available") {
+    struct tm t;
+    bool timeOk = getLocalTime(&t, 0);
+    if (updHour < 0 || (timeOk && t.tm_hour == updHour)) installUpdate();
+  }
+}
+
+void handleUpdateGet() {
+  DynamicJsonDocument doc(2048);
+  doc["current"] = FW_VERSION;
+  doc["board"] = boardKey();
+  doc["state"] = updState;
+  doc["latest"] = updLatest;
+  doc["notes"] = updNotes;
+  doc["error"] = updLastError;
+  doc["progress"] = updProgress;
+  doc["lastCheckAgoSec"] = updLastCheckAt ? (long)((millis() - updLastCheckAt) / 1000) : -1;
+  struct tm t;
+  if (getLocalTime(&t, 0)) {
+    char b[24];
+    strftime(b, sizeof(b), "%d.%m.%Y %H:%M", &t);
+    doc["deviceTime"] = b;
+  }
+  fillUpdateConfig(doc.createNestedObject("config"));
+  String json;
+  serializeJson(doc, json);
+  server.send(200, "application/json", json);
+}
+
+void handleUpdateConfigPost() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(1024);
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"error\":\"Bad JSON\"}");
+    return;
+  }
+  applyUpdateJson(doc.as<JsonVariantConst>());
+  server.send(200, "application/json", "{\"status\":\"updated\"}");
+}
+
+void handleUpdateCheck() {
+  if (!requireAuth()) return;
+  updCheckRequested = true;
+  server.send(202, "application/json", "{\"status\":\"checking\"}");
+}
+
+void handleUpdateInstall() {
+  if (!requireAuth()) return;
+  updInstallRequested = true;
+  server.send(202, "application/json", "{\"status\":\"installing\"}");
+}
+
+// ============================================================================
+//  Záloha a obnova nastavení
+// ============================================================================
+void fillMainConfig(JsonObject doc, bool withPass);
+void applyMainConfig(JsonDocument& doc);
+
+void handleConfigExport() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(20000);
+  doc["type"] = "siko-teplomer-config";
+  doc["fwVersion"] = FW_VERSION;
+  doc["board"] = BOARD_NAME;
+  fillMainConfig(doc.createNestedObject("config"), false);
+  fillUi(doc.createNestedObject("ui"));
+  fillUpdateConfig(doc.createNestedObject("update"));
+  String json;
+  serializeJsonPretty(doc, json);
+  server.sendHeader("Content-Disposition", "attachment; filename=\"teplomer-nastaveni.json\"");
+  server.send(200, "application/json", json);
+}
+
+void handleConfigImport() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(24000);
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"error\":\"Soubor není platný JSON\"}");
+    return;
+  }
+  if (String((const char*)(doc["type"] | "")) != "siko-teplomer-config") {
+    server.send(400, "application/json", "{\"error\":\"Není to záloha nastavení teploměru\"}");
+    return;
+  }
+  String err = applyUiJson(doc["ui"].as<JsonVariantConst>());
+  if (err.length()) {
+    server.send(400, "application/json", "{\"error\":\"Vzhled: neplatná data\"}");
+    return;
+  }
+  applyUpdateJson(doc["update"].as<JsonVariantConst>());
+  if (!doc["config"].isNull()) {
+    DynamicJsonDocument c(4096);
+    c.set(doc["config"]);
+    applyMainConfig(c);
+  }
+  server.send(200, "application/json", "{\"status\":\"imported\"}");
+}
+
+// ============================================================================
+//  Wi-Fi (jen ESP32-C3): údaje v NVS, ne v binárce; bez nich setup AP
+// ============================================================================
+#if !BOARD_HAS_ETH
+#ifndef SETUP_AP_PASSWORD
+#define SETUP_AP_PASSWORD "teplomer"
+#endif
+String wifiSsid = "";
+String wifiPass = "";
+unsigned long apStartedAt = 0;
+unsigned long wifiLastOkAt = 0;
+
+void loadWifiConfig() {
+  if (!prefs.begin("wificfg", true)) return;
+  wifiSsid = prefs.getString("ssid", "");
+  wifiPass = prefs.getString("pass", "");
+  prefs.end();
+}
+
+void saveWifiConfig() {
+  if (!prefs.begin("wificfg", false)) return;
+  prefs.putString("ssid", wifiSsid);
+  prefs.putString("pass", wifiPass);
+  prefs.end();
+}
+
+void startSetupAP() {
+  if (apActive) return;
+  String mac = WiFi.macAddress();
+  mac.replace(":", "");
+  String name = "Teplomer-Setup-" + mac.substring(mac.length() - 4);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(name.c_str(), SETUP_AP_PASSWORD);
+  apActive = true;
+  apStartedAt = millis();
+  Serial.printf("[WiFi] Nastavovací síť %s (heslo %s), adresa http://%s/settings\n", name.c_str(), SETUP_AP_PASSWORD,
+                WiFi.softAPIP().toString().c_str());
+}
+
+void connectWifi() {
+  loadWifiConfig();
+#ifdef WIFI_SSID
+  // jednorázový přenos údajů ze secrets.h (soukromé sestavení) do NVS
+  if (wifiSsid.length() == 0 && String(WIFI_SSID).length() > 0 && String(WIFI_SSID) != "TvojeWiFi") {
+    wifiSsid = WIFI_SSID;
+    wifiPass = WIFI_PASSWORD;
+    saveWifiConfig();
+  }
+#endif
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(DEVICE_HOSTNAME);
+  if (wifiSsid.length() > 0) WiFi.begin(wifiSsid.c_str(), wifiPass.c_str());
+  else WiFi.begin();  // údaje, které si Wi-Fi uložila za předchozí verze firmware
+  unsigned long t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 30000UL) {
+    delay(500);
+    Serial.print(".");
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    netConnected = true;
+    wifiLastOkAt = millis();
+    if (wifiSsid.length() == 0) {  // převzít údaje ze starého firmware
+      wifiSsid = WiFi.SSID();
+      wifiPass = WiFi.psk();
+      saveWifiConfig();
+    }
+  } else {
+    Serial.println("\n[WiFi] Nepřipojeno");
+    startSetupAP();
+  }
+}
+
+void wifiLoop() {
+  bool ok = WiFi.status() == WL_CONNECTED;
+  netConnected = ok;
+  if (ok) wifiLastOkAt = millis();
+  if (!ok && !apActive && millis() - wifiLastOkAt > 120000UL) startSetupAP();
+  // po připojení nechat nastavovací síť ještě 5 minut, pak vypnout
+  if (ok && apActive && millis() - apStartedAt > 300000UL) {
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    apActive = false;
+  }
+}
+
+void handleWifiPost() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(512);
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"error\":\"Bad JSON\"}");
+    return;
+  }
+  String s = doc["ssid"] | "";
+  String p = doc["pass"] | "";
+  s.trim();
+  if (s.length() == 0) {
+    server.send(400, "application/json", "{\"error\":\"Chybí název sítě\"}");
+    return;
+  }
+  wifiSsid = s;
+  wifiPass = p;
+  saveWifiConfig();
+  server.send(200, "application/json", "{\"status\":\"saved\",\"message\":\"Uloženo, restartuji\"}");
+  delay(500);
+  ESP.restart();
+}
+#endif
+
+#if !BOARD_HAS_ETH
+const char WIFI_CARD_HTML[] PROGMEM = R"rawliteral(
+  <div class="card">
+    <h2 class="title">Wi-Fi</h2>
+    <div class="muted" id="wifiInfo">Načítám…</div>
+    <form id="wifiForm">
+      <div class="row"><label>Název sítě (SSID)</label><input type="text" name="ssid" maxlength="32" style="width:100%;max-width:320px;"></div>
+      <div class="row"><label>Heslo</label><input type="password" name="pass" maxlength="64" style="width:100%;max-width:320px;"></div>
+      <div class="ota-actions"><button type="submit">💾 Uložit a restartovat</button></div>
+      <div class="muted">Údaje se ukládají jen v zařízení (ne do firmware ani zálohy). Když se teploměr nepřipojí, vytvoří síť „Teplomer-Setup-xxxx“ (heslo <code>teplomer</code>) a nastavení je pak na http://192.168.4.1/settings.</div>
+    </form>
+  </div>
+<script>
+fetch("/api/status").then(r => r.json()).then(s => {
+  document.getElementById("wifiInfo").textContent = "Připojeno k: " + (s.ssid || "—") + (s.rssi ? " (" + s.rssi + " dBm)" : "") + (s.setupAP ? " · běží nastavovací síť" : "");
+}).catch(() => {});
+document.getElementById("wifiForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target;
+  if (!confirm("Uložit Wi-Fi a restartovat? Při špatném hesle se teploměr přepne do nastavovací sítě.")) return;
+  fetch("/api/wifi", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ ssid: f.ssid.value, pass: f.pass.value }) })
+    .then(r => r.json()).then(j => alert(j.message || j.error || "OK")).catch(() => {});
+});
+</script>
+)rawliteral";
+#endif
 
 #if BOARD_HAS_ETH
 // Volá se z jiného vlákna (síťová úloha) – jen nastavujeme příznak a logujeme.
@@ -1333,6 +1867,8 @@ void setup() {
   loadURLConfig();
   loadAuthConfig();
   loadSensorConfig();
+  loadUiConfig();
+  loadUpdateConfig();
   readTemperature();
   for (int i = 0; i < MIN_HISTORY_MINUTES; i++) minuteHistory[i] = NAN;
   minuteHistoryCount = 0;
@@ -1362,13 +1898,8 @@ void setup() {
   Serial.print("ESP IP adresa: ");
   Serial.println(ETH.localIP());
 #else
-  WiFi.setHostname(DEVICE_HOSTNAME);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println("\nWiFi připojeno!");
+  connectWifi();
+  Serial.println(netConnected ? "\nWiFi připojeno!" : "\nWiFi zatím nepřipojeno – nastav ji přes nastavovací síť.");
   Serial.print("ESP MAC adresa: ");
   Serial.println(WiFi.macAddress());
   Serial.print("ESP hostname: ");
@@ -1389,6 +1920,9 @@ void setup() {
   Serial.println(WiFi.localIP());
 #endif
 
+  // čas pro automatické aktualizace (CET/CEST)
+  configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
+
   // Inicializace historie
   for (int i = 0; i < HISTORY_SIZE; i++) history[i] = NAN;
   historyCount = 0;
@@ -1405,6 +1939,17 @@ void setup() {
   server.on("/api/meme", handleMeme);
   server.on("/api/setcomfort", handleSetComfort);
   server.on("/api/odpocty", handleOdpocty);
+  server.on("/api/ui", HTTP_GET, handleUiGet);
+  server.on("/api/ui", HTTP_POST, handleUiPost);
+  server.on("/api/update", HTTP_GET, handleUpdateGet);
+  server.on("/api/update/config", HTTP_POST, handleUpdateConfigPost);
+  server.on("/api/update/check", HTTP_POST, handleUpdateCheck);
+  server.on("/api/update/install", HTTP_POST, handleUpdateInstall);
+  server.on("/api/config/export", HTTP_GET, handleConfigExport);
+  server.on("/api/config/import", HTTP_POST, handleConfigImport);
+#if !BOARD_HAS_ETH
+  server.on("/api/wifi", HTTP_POST, handleWifiPost);
+#endif
   server.on(
     "/update", HTTP_POST,
     []() {
@@ -1600,10 +2145,14 @@ void setup() {
   .muted { color:#aaa; font-size:0.9em; }
   .toast { position:fixed; right:16px; top:16px; background:#1f6f3d; color:#fff; border:1px solid #2f9d58; border-radius:10px; padding:10px 14px; opacity:0; transform:translateY(-8px); transition:all .25s ease; z-index:9999; pointer-events:none; }
   .toast.show { opacity:1; transform:translateY(0); }
+  textarea { width:100%; max-width:720px; font-family:Consolas,monospace; font-size:0.9em; padding:8px; border-radius:8px; border:1px solid #444; background:#111; color:#fff; box-sizing:border-box; }
+  .checks label { display:inline-block; margin:4px 14px 4px 0; color:#ddd; }
+  .colors input[type=color] { width:64px; height:40px; padding:2px; }
+  input[type=checkbox] { width:auto; }
 </style></head><body>
 <div class="wrap">
   <h1 class="title"><a href='/' style='text-decoration:none;color:#ffd700;'>🐥</a> Nastavení</h1>
-  <div class="version">Aktuální verze: <strong id="fwVersion">1.1.0</strong></div>
+  <div class="version">Aktuální verze: <strong id="fwVersion">1.2.0</strong></div>
 
   <div class="card">
     <h2 class="title">Konfigurace měření</h2>
@@ -1740,6 +2289,183 @@ void setup() {
     <pre id="otaLog">Čekám na soubor...</pre>
   </div>
 </div>
+  <div class="card">
+    <h2 class="title">Vzhled stránky</h2>
+    <form id="uiForm">
+      <div class="row"><label>Název teploměru</label><input type="text" name="title" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label>Ikona za názvem (odkaz do nastavení)</label><input type="text" name="titleIcon" maxlength="8" style="max-width:120px;"></div>
+      <div class="row">
+        <label>Co zobrazovat</label>
+        <div id="uiShow" class="checks"></div>
+        <div class="muted">Hodiny, hvězdné datum, beaty a oběd počítá prohlížeč – vypnutím se jen nezobrazí. BTC, citace a odpočty stahuje teploměr z internetu; po vypnutí je přestane stahovat (šetří výkon).</div>
+      </div>
+      <div class="row"><label>Čas oběda</label><input type="time" name="lunchTime" style="max-width:160px;"></div>
+      <div class="row"><label>Text odpočtu oběda</label><input type="text" name="lunchLabel" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label><input type="checkbox" name="lunchWeekdays"> Oběd jen v pracovní dny (přes víkend odpočítávat do pondělí)</label></div>
+      <div class="row"><label>Popisek internetového času</label><input type="text" name="beatsLabel" maxlength="60" style="width:100%;max-width:420px;"></div>
+      <div class="row"><label>Počet zobrazených odpočtů</label><input type="number" name="countdownCount" min="1" max="10" step="1"></div>
+      <div class="row"><label>Velikost písma (%)</label><input type="number" name="fontScale" min="50" max="200" step="5"></div>
+      <div class="row colors">
+        <label>Barvy: pozadí / text / zvýraznění</label>
+        <input type="color" name="bg"> <input type="color" name="fg"> <input type="color" name="accent">
+      </div>
+      <div class="row">
+        <label>Vlastní CSS</label>
+        <textarea name="css" rows="4" maxlength="3000" placeholder="#temperature { font-size: 3em; }"></textarea>
+      </div>
+      <div class="row">
+        <label>Vlastní komponenta nahoře (HTML)</label>
+        <textarea name="htop" rows="4" maxlength="3000" placeholder="&lt;div&gt;Ahoj kancelář!&lt;/div&gt;"></textarea>
+      </div>
+      <div class="row">
+        <label>Vlastní komponenta dole (HTML)</label>
+        <textarea name="hbot" rows="4" maxlength="3000"></textarea>
+        <div class="muted">Zobrazí se, když je zaškrtnutá „Vlastní komponenta“. Živé hodnoty: <code>&lt;span data-v="temperature"&gt;&lt;/span&gt;</code>
+          (dále <code>humidity</code>, <code>delta</code>, <code>clock</code>). Funguje i &lt;script&gt; – edituje jen admin. Max 3000 znaků na pole.</div>
+      </div>
+      <div class="ota-actions">
+        <button type="submit">💾 Uložit vzhled</button>
+        <button type="button" onclick="window.open('/', '_blank')">👁️ Otevřít hlavní stránku</button>
+        <button type="button" class="danger" onclick="uiReset()">↩️ Výchozí vzhled</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="title">Aktualizace firmware</h2>
+    <div id="updInfo" class="muted">Načítám…</div>
+    <form id="updForm">
+      <div class="row"><label><input type="checkbox" name="autoCheck"> Automaticky hledat aktualizace</label></div>
+      <div class="row"><label>Hledat každých (hodin)</label><input type="number" name="intervalH" min="1" max="720" step="1"></div>
+      <div class="row"><label><input type="checkbox" name="autoInstall"> Automaticky instalovat</label></div>
+      <div class="row">
+        <label>Instalovat v hodinu (místní čas)</label>
+        <select name="hour" id="updHour"></select>
+        <div class="muted">Nastavení teploměru (vzhled, kalibrace, Wi-Fi, URL…) se aktualizací nemění – je uložené mimo firmware.</div>
+      </div>
+      <div class="row"><label>Adresa manifestu</label><input type="text" name="manifestURL" style="width:100%;max-width:720px;"></div>
+      <div class="ota-actions">
+        <button type="submit">💾 Uložit</button>
+        <button type="button" onclick="updAction('check')">🔍 Zkontrolovat teď</button>
+        <button type="button" id="updInstallBtn" onclick="updAction('install')" disabled>⬇️ Nainstalovat</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2 class="title">Záloha nastavení</h2>
+    <div class="ota-actions">
+      <button type="button" onclick="location.href='/api/config/export'">⬇️ Stáhnout zálohu (.json)</button>
+      <input type="file" id="importFile" accept=".json,application/json">
+      <button type="button" onclick="importConfig()">⬆️ Obnovit ze zálohy</button>
+    </div>
+    <div class="muted">Záloha obsahuje vše kromě hesel (admin, Wi-Fi). Hodí se před pokusy s vlastním HTML.</div>
+  </div>
+%%WIFI_CARD%%
+<script>
+const UI_DEFAULTS = {
+  title: "IT teploměr", titleIcon: "🐥",
+  show: { stardate:1, clock:1, beats:1, lunchBeats:1, lunch:1, temp:1, humidity:1, delta:1, meme:1, btc:1, citace:1, odpocty:1, customTop:0, customBottom:0 },
+  lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
+  beatsLabel: "Internetový čas", countdownCount: 3, fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
+};
+const UI_LABELS = { stardate:"Hvězdné datum", clock:"Hodiny a datum", beats:"Internetový čas (beaty)", lunchBeats:"Oběd v beatech",
+  lunch:"Odpočet do oběda", temp:"Teplota", humidity:"Vlhkost (jen DHT11)", delta:"Změna za hodinu", meme:"Obrázek podle teploty",
+  btc:"Cena BTC", citace:"Citace", odpocty:"Odpočty událostí", customTop:"Vlastní komponenta nahoře", customBottom:"Vlastní komponenta dole" };
+const uiForm = document.getElementById("uiForm");
+(function(){
+  const box = document.getElementById("uiShow");
+  for (const k in UI_LABELS) {
+    const l = document.createElement("label");
+    l.innerHTML = '<input type="checkbox" data-show="' + k + '"> ' + UI_LABELS[k];
+    box.appendChild(l);
+  }
+  const hs = document.getElementById("updHour");
+  hs.add(new Option("kdykoli", "-1"));
+  for (let h = 0; h < 24; h++) hs.add(new Option(h + ":00", String(h)));
+})();
+function uiFill(data){
+  const c = Object.assign({}, UI_DEFAULTS, (data && data.cfg) || {});
+  c.show = Object.assign({}, UI_DEFAULTS.show, (data && data.cfg && data.cfg.show) || {});
+  for (const k of ["title","titleIcon","lunchTime","lunchLabel","beatsLabel","countdownCount","fontScale","bg","fg","accent"]) uiForm[k].value = c[k];
+  uiForm.lunchWeekdays.checked = !!Number(c.lunchWeekdays);
+  document.querySelectorAll("[data-show]").forEach(cb => cb.checked = !!Number(c.show[cb.dataset.show]));
+  uiForm.css.value = (data && data.css) || ""; uiForm.htop.value = (data && data.htop) || ""; uiForm.hbot.value = (data && data.hbot) || "";
+}
+function uiLoad(){ fetch("/api/ui").then(r => r.json()).then(uiFill).catch(() => uiFill(null)); }
+function uiSave(body){
+  return fetch("/api/ui", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) })
+    .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); return j; }));
+}
+uiForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const cfg = { show:{} };
+  for (const k of ["title","titleIcon","lunchTime","lunchLabel","beatsLabel","bg","fg","accent"]) cfg[k] = uiForm[k].value;
+  cfg.countdownCount = Number(uiForm.countdownCount.value) || 3;
+  cfg.fontScale = Number(uiForm.fontScale.value) || 100;
+  cfg.lunchWeekdays = uiForm.lunchWeekdays.checked ? 1 : 0;
+  document.querySelectorAll("[data-show]").forEach(cb => cfg.show[cb.dataset.show] = cb.checked ? 1 : 0);
+  uiSave({ cfg, css: uiForm.css.value, htop: uiForm.htop.value, hbot: uiForm.hbot.value })
+    .then(() => showToast("Vzhled uložen")).catch(err => alert("Chyba: " + err.message));
+});
+function uiReset(){
+  if (!confirm("Vrátit vzhled na výchozí (včetně smazání vlastního HTML/CSS)?")) return;
+  uiSave({ cfg:{}, css:"", htop:"", hbot:"" }).then(() => { uiLoad(); showToast("Vzhled obnoven"); }).catch(err => alert("Chyba: " + err.message));
+}
+uiLoad();
+
+// --- aktualizace ---
+const updForm = document.getElementById("updForm");
+let updPoll = null, updFilled = false;
+const UPD_STATES = { idle:"zatím nekontrolováno", checking:"hledám…", uptodate:"máš nejnovější verzi", available:"je dostupná nová verze",
+  installing:"instaluji…", restarting:"restartuji…", error:"chyba" };
+function updRender(s){
+  let t = "Verze: <b>" + s.current + "</b> (deska " + s.board + ") · stav: <b>" + (UPD_STATES[s.state] || s.state) + "</b>";
+  if (s.latest) t += " · nejnovější: <b>" + s.latest + "</b>";
+  if (s.state === "installing") t += " · " + s.progress + " %";
+  if (s.error) t += "<br>⚠️ " + s.error;
+  if (s.notes) t += "<br>📝 " + s.notes;
+  if (s.lastCheckAgoSec >= 0) t += "<br>Naposledy kontrolováno před " + Math.round(s.lastCheckAgoSec / 60) + " min";
+  if (s.deviceTime) t += " · čas zařízení " + s.deviceTime;
+  document.getElementById("updInfo").innerHTML = t;
+  document.getElementById("updInstallBtn").disabled = s.state !== "available";
+  if (!updFilled && s.config) {
+    updFilled = true;
+    updForm.autoCheck.checked = s.config.autoCheck; updForm.autoInstall.checked = s.config.autoInstall;
+    updForm.intervalH.value = s.config.intervalH; updForm.hour.value = String(s.config.hour); updForm.manifestURL.value = s.config.manifestURL;
+  }
+  const busy = (s.state === "checking" || s.state === "installing");
+  if (busy && !updPoll) updPoll = setInterval(updLoad, 2000);
+  if (!busy && updPoll && s.state !== "restarting") { clearInterval(updPoll); updPoll = null; }
+}
+function updLoad(){
+  fetch("/api/update?ts=" + Date.now()).then(r => r.json()).then(updRender).catch(() => {
+    if (updPoll) { clearInterval(updPoll); updPoll = null; document.getElementById("updInfo").textContent = "Zařízení se restartuje…"; waitForDeviceAndReload(); }
+  });
+}
+function updAction(a){
+  if (a === "install" && !confirm("Nainstalovat novou verzi? Zařízení se restartuje, nastavení zůstane.")) return;
+  fetch("/api/update/" + a, { method:"POST" }).then(() => { setTimeout(updLoad, 300); if (!updPoll) updPoll = setInterval(updLoad, 2000); });
+}
+updForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const body = { autoCheck: updForm.autoCheck.checked, autoInstall: updForm.autoInstall.checked,
+    intervalH: Number(updForm.intervalH.value) || 24, hour: Number(updForm.hour.value), manifestURL: updForm.manifestURL.value.trim() };
+  fetch("/api/update/config", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify(body) })
+    .then(r => { if (!r.ok) throw new Error(r.status); showToast("Uloženo"); }).catch(err => alert("Chyba: " + err.message));
+});
+updLoad();
+
+// --- záloha ---
+function importConfig(){
+  const f = document.getElementById("importFile").files[0];
+  if (!f) { alert("Vyber soubor se zálohou."); return; }
+  f.text().then(txt => fetch("/api/config/import", { method:"POST", headers:{ "Content-Type":"application/json" }, body: txt }))
+    .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error || r.status); }))
+    .then(() => { alert("Nastavení obnoveno."); location.reload(); })
+    .catch(err => alert("Obnova selhala: " + err.message));
+}
+</script>
 <div id="toast" class="toast">Update úspěšný</div>
 <script>
 function setVisible(selector, visible){
@@ -2002,6 +2728,11 @@ setInterval(refreshCalibrationLiveFrom5sAvg, 5000);
 </script>
 </body></html>
 )rawliteral";
+#if BOARD_HAS_ETH
+    html.replace("%%WIFI_CARD%%", "");
+#else
+    html.replace("%%WIFI_CARD%%", FPSTR(WIFI_CARD_HTML));
+#endif
     server.send(200, "text/html", html);
   });
 
@@ -2013,6 +2744,10 @@ void loop() {
   static unsigned long lastConsoleLog = 0;
   unsigned long now = millis();
   server.handleClient();
+#if !BOARD_HAS_ETH
+  wifiLoop();
+#endif
+  updateLoop();
 
   // Čtení jednou za sekundu bez blokování celé smyčky
   if (now - lastSampleAt >= 1000UL) {
