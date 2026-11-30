@@ -1,36 +1,70 @@
 
 # 🌡️ IT Teploměr ESP32
 
-Tento projekt je chytrý teploměr běžící na ESP32 s webovým rozhraním, REST API a podporou OTA aktualizací.
+Chytrý teploměr s webovým rozhraním, REST API a OTA aktualizacemi. Jeden zdrojový kód pro dvě desky:
+
+| Deska | Síť | Výchozí čidlo |
+|---|---|---|
+| **ESP32-C3** (původní kancelářská) | Wi-Fi | DS18B20 / NTC |
+| **Waveshare ESP32-P4-ETH** | Ethernet (RJ45, volitelně PoE) | DHT11 (teplota + vlhkost) |
+
+Deska se pozná automaticky podle čipu zvoleného v Arduino IDE, kód se nemění.
 
 ## 📦 Funkce
-- Měření teploty přes DS18B20
-- Webový dashboard (`/`) s hodinami, grafem, meme obrázkem
-- API pro získání a nastavení hodnot (`/api/config`, `/api/temp`, `/api/history`, atd.)
-- OTA aktualizace ze souboru (`/update`)
-- Webová správa na `/settings`
-- Basic Auth ochrana pro nastavení a write endpointy
+- Měření teploty přes DS18B20, NTC nebo DHT11 (DHT11 i vlhkost)
+- Webový dashboard (`/`) s hodinami, meme obrázkem, citací, odpočty a cenou BTC
+- API (`/api/temp`, `/api/status`, `/api/history`, `/api/config`…)
+- OTA aktualizace ze souboru přes `/settings` – binárka pro jiný čip se odmítne
+- Basic Auth pro nastavení a zápisové endpointy
+
+## 🍴 Vlastní kopie (fork) pro váš tým
+1. Udělejte si fork repozitáře.
+2. Ve forku přepište `citace.txt` a `odpocty.json` vlastním obsahem
+   (vzor formátu: `citace.example.txt`, `odpocty.example.json`).
+3. Zkopírujte `secrets.h.template` jako `secrets.h` a vyplňte:
+   - `GITHUB_REPO "vas-github/SIKO_teplomer"` → citace, odpočty i obrázky se berou z vašeho forku,
+   - Wi-Fi (jen ESP32-C3),
+   - `WEB_ADMIN_USER` / `WEB_ADMIN_PASS`.
+4. Přeložte a nahrajte (viz níže). URL jde později změnit i v `/settings` bez nového firmware.
+
+## 🔌 Zapojení
+
+### ESP32-P4-ETH + DHT11
+Deska natočená USB-C nahoru (RJ45 dole), pravá řada pinů shora:
+
+| DHT11 | Pin na desce | Pozice v pravé řadě |
+|---|---|---|
+| VCC | `3V3` | 5. |
+| DATA | `20` (GPIO20) | 6. |
+| GND | `GND` | 8. |
+
+- Napájení **3V3**, nikdy `VBUS`/`VSYS` (5 V).
+- Modul DHT11 má pull-up rezistor na sobě. Holé čidlo potřebuje 10 kΩ mezi DATA a 3V3.
+- Ethernet: piny RMII a PHY jsou na desce pevně dané, nic se nezapojuje.
+
+### ESP32-C3
+- DS18B20: data GPIO4 · NTC: GPIO2 · DHT11: GPIO5
+
+Piny jde přepsat v `secrets.h` (`DHT_PIN`, `THERMISTOR_PIN`).
+
+## 🛠️ Překlad a nahrání (Arduino IDE 2)
+1. **Boards Manager** → „esp32 by Espressif Systems“ – pro ESP32-P4 je potřeba **verze 3.3 nebo novější**.
+2. **Library Manager**: `ArduinoJson` (verze 6.x), pro C3 navíc `OneWire` a `DallasTemperature`.
+3. Deska:
+   - ESP32-C3: *ESP32C3 Dev Module*
+   - ESP32-P4-ETH: *ESP32P4 Dev Module*, Partition Scheme s OTA (např. *Minimal SPIFFS (1.9MB APP with OTA)*)
+4. První nahrání přes USB-C. Další už přes `/settings` → OTA (`Sketch > Export Compiled Binary`).
 
 ## 🔧 API přehled
-- `GET /api/config` – aktuální konfigurace (chráněno Basic Auth)
-- `POST /api/config` – změna konfigurace (chráněno Basic Auth)
-- `POST /api/clearhistory` – smaže historii (chráněno Basic Auth)
-- `POST /update` – OTA upload `.bin` (chráněno Basic Auth)
-- `GET /api/temp`, `/api/meme`, `/api/status`, `/api/history`
+- `GET /api/temp` – teplota (+ `humidity` u DHT11)
+- `GET /api/status` – verze, deska, síť, IP
+- `GET /api/config`, `POST /api/config` – konfigurace (Basic Auth)
+- `POST /api/clearhistory` – smaže historii (Basic Auth)
+- `POST /update` – OTA upload `.bin` (Basic Auth)
+- `GET /api/history`, `/api/meme`, `/api/btc`, `/api/citace`, `/api/odpocty`
 
 ## 🔐 Přihlášení do nastavení
-- Výchozí Basic Auth:
-  - uživatel: `admin`
-  - heslo: `change-me`
-- Přihlašovací údaje lze změnit:
-  - v `/settings` (pole `Admin uživatel` a `Admin heslo`)
-  - nebo v `secrets.h` přes `WEB_ADMIN_USER` a `WEB_ADMIN_PASS`
-
-## 🧪 OTA Update
-- `Sketch > Export compiled binary` v Arduino IDE
-- Nahraj `.bin` přes `/settings` (sekce OTA)
+- Výchozí Basic Auth: `admin` / `change-me` – **změňte** v `/settings` nebo v `secrets.h`.
 
 ## 📂 PowerShell
-Soubor `get-full-info.ps1` umožní získat a nastavit vše přes API pohodlně z terminálu.
-
-Více info: [https://github.com/marek9336/SIKO_teplomer](https://github.com/marek9336/SIKO_teplomer)
+`PowerShell/get-full-info.ps1` získá a nastaví vše přes API z terminálu.

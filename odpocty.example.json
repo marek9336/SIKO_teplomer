@@ -1,0 +1,7 @@
+{
+  "events": [
+    { "title": "Vánoce", "start": "2026-12-24T18:00:00+01:00" },
+    { "title": "Nový rok", "start": "2027-01-01T00:00:00+01:00" },
+    { "title": "Narozeniny kolegy (vzor)", "start": "2027-03-15T00:00:00+01:00" }
+  ]
+}

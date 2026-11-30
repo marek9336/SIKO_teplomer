@@ -1,20 +1,80 @@
-#include <WiFi.h>
+#include "secrets.h"
+
+// ============================================================================
+//  Deska se pozná automaticky podle zvoleného čipu v Arduino IDE:
+//   - ESP32-C3 (kancelář)      -> Wi-Fi, výchozí čidlo DS18B20/NTC
+//   - ESP32-P4 (Waveshare ETH) -> Ethernet (IP101), výchozí čidlo DHT11
+//  Piny a názvy jdou přepsat v secrets.h (viz secrets.h.template).
+// ============================================================================
+#if CONFIG_IDF_TARGET_ESP32P4
+#define BOARD_HAS_ETH 1
+#define BOARD_NAME "ESP32-P4-ETH"
+#else
+#define BOARD_HAS_ETH 0
+#define BOARD_NAME "ESP32-C3"
+#endif
+
+// DS18B20 (OneWire) – na P4 standardně vypnuto (knihovna OneWire P4 nemusí podporovat)
+#ifndef ENABLE_DS18B20
+#if BOARD_HAS_ETH
+#define ENABLE_DS18B20 0
+#else
+#define ENABLE_DS18B20 1
+#endif
+#endif
+
 #include <WebServer.h>
 #include <EEPROM.h>
+#if ENABLE_DS18B20
 #include <OneWire.h>
 #include <DallasTemperature.h>
-#include "secrets.h"
+#endif
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <driver/gpio.h>
+#if BOARD_HAS_ETH
+#include <ETH.h>
+#include <NetworkClientSecure.h>
+typedef NetworkClientSecure SecureClient;
+#else
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
+typedef WiFiClientSecure SecureClient;
+#endif
 #include <Update.h>
 #include <math.h>
 #include <esp_ota_ops.h>
 #include <esp_err.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.0.21"
+#define FW_VERSION "1.1.0"
+#if BOARD_HAS_ETH
+#define FW_BUILD_TARGET "esp32:esp32:esp32p4"
+#else
 #define FW_BUILD_TARGET "esp32:esp32:esp32c3"
+#endif
+
+// chip_id v hlavičce firmware (.bin, bajty 12-13) – OTA odmítne binárku pro jiný čip
+#if defined(CONFIG_IDF_FIRMWARE_CHIP_ID)
+#define FW_CHIP_ID CONFIG_IDF_FIRMWARE_CHIP_ID
+#elif CONFIG_IDF_TARGET_ESP32P4
+#define FW_CHIP_ID 0x12
+#elif CONFIG_IDF_TARGET_ESP32C3
+#define FW_CHIP_ID 0x05
+#endif
+
+#ifndef DEVICE_HOSTNAME
+#if BOARD_HAS_ETH
+#define DEVICE_HOSTNAME "ESP32-Temp-P4"
+#else
+#define DEVICE_HOSTNAME "ESP32_Temp_IT"
+#endif
+#endif
+
+// Ethernet ESP32-P4-ETH (Waveshare): PHY IP101, MDC 31, MDIO 52, reset 51, RMII clock in na GPIO50
+#ifndef ETH_PHY_ADDR_CFG
+#define ETH_PHY_ADDR_CFG 1
+#endif
 
 #ifndef WEB_ADMIN_USER
 #define WEB_ADMIN_USER "admin"
@@ -23,7 +83,20 @@
 #define WEB_ADMIN_PASS "change-me"
 #endif
 
+#ifndef THERMISTOR_PIN
+#if BOARD_HAS_ETH
+#define THERMISTOR_PIN 16  // na P4 je ADC jen na GPIO16-23 a 49-54
+#else
 #define THERMISTOR_PIN 2
+#endif
+#endif
+#ifndef DHT_PIN
+#if BOARD_HAS_ETH
+#define DHT_PIN 20
+#else
+#define DHT_PIN 5
+#endif
+#endif
 #define DEFAULT_NTC_SERIES_RESISTOR 10000.0f
 #define DEFAULT_NTC_NOMINAL_RESISTANCE 10000.0f
 #define DEFAULT_NTC_NOMINAL_TEMPERATURE 25.0f
@@ -38,7 +111,93 @@ float ntcBCoefficient = DEFAULT_NTC_B_COEFFICIENT;
 float ntcVRef = DEFAULT_NTC_VREF;
 int ntcAdcMax = DEFAULT_NTC_ADC_MAX;
 String ntcWiring = "pullup"; // pullup: Rfix->VCC, NTC->GND ; pulldown: NTC->VCC, Rfix->GND
-bool useNTC = true;
+// Typ čidla (uloženo v EEPROM, bajt EEPROM_SENSOR_TYPE). Hodnoty 0/1 jsou shodné s verzí 1.0.x.
+#define SENSOR_DS18B20 0
+#define SENSOR_NTC 1
+#define SENSOR_DHT11 2
+#ifndef DEFAULT_SENSOR_TYPE
+#if BOARD_HAS_ETH
+#define DEFAULT_SENSOR_TYPE SENSOR_DHT11
+#else
+#define DEFAULT_SENSOR_TYPE SENSOR_DS18B20
+#endif
+#endif
+uint8_t sensorType = DEFAULT_SENSOR_TYPE;
+#define useNTC (sensorType == SENSOR_NTC)
+
+const char* sensorTypeName() {
+  if (sensorType == SENSOR_NTC) return "ntc";
+  if (sensorType == SENSOR_DHT11) return "dht11";
+  return "ds18b20";
+}
+
+uint8_t sensorTypeFromName(const String& name) {
+  if (name == "ntc") return SENSOR_NTC;
+  if (name == "dht11") return SENSOR_DHT11;
+#if ENABLE_DS18B20
+  return SENSOR_DS18B20;
+#else
+  return DEFAULT_SENSOR_TYPE;  // DS18B20 není v tomto sestavení
+#endif
+}
+
+// --- DHT11 (teplota + vlhkost), vlastní čtení bez knihovny ---
+float dhtHumidity = NAN;
+float dhtTemperature = NAN;
+unsigned long lastDhtReadAt = 0;
+int dhtLastError = 0;  // 0 = OK, jinak číslo kroku, kde čtení selhalo
+uint32_t dhtErrorCount = 0;
+static portMUX_TYPE dhtMux = portMUX_INITIALIZER_UNLOCKED;
+
+void dhtInit() {
+  gpio_reset_pin((gpio_num_t)DHT_PIN);
+  gpio_set_direction((gpio_num_t)DHT_PIN, GPIO_MODE_INPUT_OUTPUT_OD);
+  gpio_set_pull_mode((gpio_num_t)DHT_PIN, GPIO_PULLUP_ONLY);
+  gpio_set_level((gpio_num_t)DHT_PIN, 1);
+}
+
+// Čeká, dokud je linka v úrovni `level`; vrací dobu v µs, nebo -1 při timeoutu.
+static int dhtWhileLevel(int level, uint32_t timeoutUs) {
+  uint32_t start = micros();
+  while (gpio_get_level((gpio_num_t)DHT_PIN) == level) {
+    if ((uint32_t)(micros() - start) > timeoutUs) return -1;
+  }
+  return (int)(micros() - start);
+}
+
+bool readDHT11(float& tOut, float& hOut) {
+  uint8_t data[5] = { 0, 0, 0, 0, 0 };
+  int err = 0;
+  gpio_set_level((gpio_num_t)DHT_PIN, 0);  // start: min. 18 ms v nule
+  delay(20);
+  portENTER_CRITICAL(&dhtMux);
+  gpio_set_level((gpio_num_t)DHT_PIN, 1);  // uvolnit, čidlo odpoví
+  if (dhtWhileLevel(1, 120) < 0) err = 1;
+  else if (dhtWhileLevel(0, 120) < 0) err = 2;
+  else if (dhtWhileLevel(1, 120) < 0) err = 3;
+  else {
+    for (int i = 0; i < 40; i++) {
+      if (dhtWhileLevel(0, 100) < 0) { err = 4; break; }
+      int high = dhtWhileLevel(1, 120);
+      if (high < 0) { err = 5; break; }
+      data[i / 8] <<= 1;
+      if (high > 40) data[i / 8] |= 1;  // 0 ~ 26 µs, 1 ~ 70 µs
+    }
+  }
+  portEXIT_CRITICAL(&dhtMux);
+  gpio_set_level((gpio_num_t)DHT_PIN, 1);
+  if (err == 0 && (uint8_t)(data[0] + data[1] + data[2] + data[3]) != data[4]) err = 6;
+  dhtLastError = err;
+  if (err != 0) {
+    dhtErrorCount++;
+    return false;
+  }
+  hOut = data[0] + data[1] * 0.1f;
+  float t = data[2] + (data[3] & 0x7F) * 0.1f;
+  if (data[3] & 0x80) t = -t;
+  tOut = t;
+  return true;
+}
 
 // --- 1min průměr pro zobrazení/API ---
 float minuteSum = 0.0;
@@ -52,11 +211,21 @@ float minuteHistory[MIN_HISTORY_MINUTES];
 int minuteHistoryIdx = 0;
 int minuteHistoryCount = 0;
 // --- Meme obrázky z GitHubu ---
-#ifndef GITHUB_BASE_URL
-#define GITHUB_BASE_URL "https://raw.githubusercontent.com/marek9336/SIKO_teplomer/refs/heads/main/Pictures/"
+// Fork: stačí v secrets.h nastavit GITHUB_REPO "uzivatel/repo" – citace, odpočty i obrázky
+// se pak berou z vašeho repa (větev main). Jednotlivé URL jde přepsat i zvlášť.
+#ifndef GITHUB_REPO
+#define GITHUB_REPO "marek9336/SIKO_teplomer"
 #endif
-#define DEFAULT_CITACE_URL "https://raw.githubusercontent.com/marek9336/SIKO_teplomer/refs/heads/main/citace.txt"
-#define DEFAULT_ODP_URL "https://raw.githubusercontent.com/marek9336/SIKO_teplomer/refs/heads/main/odpocty.json"
+#define GITHUB_RAW_BASE "https://raw.githubusercontent.com/" GITHUB_REPO "/refs/heads/main/"
+#ifndef GITHUB_BASE_URL
+#define GITHUB_BASE_URL GITHUB_RAW_BASE "Pictures/"
+#endif
+#ifndef DEFAULT_CITACE_URL
+#define DEFAULT_CITACE_URL GITHUB_RAW_BASE "citace.txt"
+#endif
+#ifndef DEFAULT_ODP_URL
+#define DEFAULT_ODP_URL GITHUB_RAW_BASE "odpocty.json"
+#endif
 
 // --- Nové: URL pro ceny a citace ---
 const char* COINGECKO_URL = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd,czk";
@@ -100,10 +269,13 @@ float readNTCTemperature() {
   return celsius;
 }
 
+#if ENABLE_DS18B20
 #define ONE_WIRE_BUS 4
 OneWire oneWire(ONE_WIRE_BUS);
 DallasTemperature sensors(&oneWire);
+#endif
 WebServer server(80);
+bool netConnected = false;
 
 float lastValidTemperature = 0.0;
 float lastRawTemperature = NAN;
@@ -231,6 +403,7 @@ const char index_html[] PROGMEM = R"rawliteral(
 <div id="lunchBeats"></div>
 <div id="obed"></div>
 <div>Teplota: <span id="temperature">--</span> °C</div>
+<div id="humidityRow" style="display:none;">Vlhkost: <span id="humidity">--</span> %</div>
 <div id="delta" style="font-size:0.9em;color:#ddd;">Δ poslední hodina: -- °C</div>
 <!--<canvas id="graph" width="800" height="300"></canvas>-->
 
@@ -270,6 +443,14 @@ async function updateData() {
     const d = (t.delta1h !== undefined && !isNaN(t.delta1h)) ? Number(t.delta1h) : NaN;
     const sign = isNaN(d) ? "" : (d > 0 ? "+" : "");
     document.getElementById("delta").innerText = "Δ poslední hodina: " + (isNaN(d) ? "--" : (sign + d.toFixed(1))) + " °C";
+
+    // vlhkost (jen čidla, která ji měří – DHT11)
+    const hasHum = (t.humidity !== undefined);
+    document.getElementById("humidityRow").style.display = hasHum ? "block" : "none";
+    if (hasHum) {
+      const h = (t.humidity === null) ? NaN : Number(t.humidity);
+      document.getElementById("humidity").innerText = isNaN(h) ? '--' : h.toFixed(0);
+    }
 
     // meme
     const m = await fetch("/api/meme").then(r => r.json());
@@ -551,14 +732,22 @@ renderGenericCountdown();
 
 // --- EEPROM ---
 void saveComfortToEEPROM() {
-  EEPROM.write(EEPROM_SENSOR_TYPE, useNTC ? 1 : 0);
+  EEPROM.write(EEPROM_SENSOR_TYPE, sensorType);
   EEPROM.put(EEPROM_COMFORT_MIN, comfortMin);
   EEPROM.put(EEPROM_COMFORT_MAX, comfortMax);
   EEPROM.put(EEPROM_CALIBRATION, calibration);
   EEPROM.commit();
 }
 void loadComfortFromEEPROM() {
-  useNTC = EEPROM.read(EEPROM_SENSOR_TYPE) == 1;
+  uint8_t storedType = EEPROM.read(EEPROM_SENSOR_TYPE);
+  if (storedType == SENSOR_DS18B20 || storedType == SENSOR_NTC || storedType == SENSOR_DHT11) {
+    sensorType = storedType;
+  } else {
+    sensorType = DEFAULT_SENSOR_TYPE;  // prázdná EEPROM (0xFF) = výchozí čidlo desky
+  }
+#if !ENABLE_DS18B20
+  if (sensorType == SENSOR_DS18B20) sensorType = DEFAULT_SENSOR_TYPE;
+#endif
   EEPROM.get(EEPROM_COMFORT_MIN, comfortMin);
   EEPROM.get(EEPROM_COMFORT_MAX, comfortMax);
   EEPROM.get(EEPROM_CALIBRATION, calibration);
@@ -666,14 +855,28 @@ void loadSensorConfig() {
 
 // --- Čtení teploty ---
 void readTemperature() {
-  float rawTemp;
-  if (useNTC) {
+  float rawTemp = -999.0;
+  if (sensorType == SENSOR_NTC) {
     rawTemp = readNTCTemperature();
+  } else if (sensorType == SENSOR_DHT11) {
+    // DHT11 zvládne nejvýš 1 čtení za ~1-2 s; mezitím vracíme poslední hodnotu
+    if (lastDhtReadAt == 0 || millis() - lastDhtReadAt >= 2000UL) {
+      lastDhtReadAt = millis();
+      float t, h;
+      if (readDHT11(t, h)) {
+        dhtTemperature = t;
+        dhtHumidity = h;
+      }
+    }
+    if (!isnan(dhtTemperature)) rawTemp = dhtTemperature;
   } else {
+#if ENABLE_DS18B20
     sensors.requestTemperatures();
     rawTemp = sensors.getTempCByIndex(0);
+    if (rawTemp == DEVICE_DISCONNECTED_C) rawTemp = -999.0;
+#endif
   }
-  if (rawTemp != DEVICE_DISCONNECTED_C && rawTemp > -100.0 && rawTemp < 100.0) {
+  if (rawTemp > -100.0 && rawTemp < 100.0) {
     lastRawTemperature = rawTemp;
     lastValidTemperature = rawTemp + calibration;
     temperature = rawTemp + calibration;
@@ -752,7 +955,7 @@ float getAveragedTemperature() {
 
 // --- API handlery ---
 void handleTemp() {
-  StaticJsonDocument<256> doc;
+  StaticJsonDocument<384> doc;
   int analogRaw = useNTC ? analogRead(THERMISTOR_PIN) : -1;
   float tAvg = getAveragedTemperature();
   doc["temperature"] = isnan(tAvg) ? -999.0 : tAvg;
@@ -760,8 +963,14 @@ void handleTemp() {
   doc["calibration"] = calibration;
   doc["rawTemperature"] = isnan(lastRawTemperature) ? -999.0 : lastRawTemperature;
   doc["calibratedTemperature"] = isnan(temperature) ? -999.0 : temperature;
-  doc["sensorType"] = useNTC ? "ntc" : "ds18b20";
+  doc["sensorType"] = sensorTypeName();
   doc["analogRaw"] = analogRaw;
+  if (sensorType == SENSOR_DHT11) {
+    if (isnan(dhtHumidity)) doc["humidity"] = (char*)0;  // null = zatím nic nenaměřeno
+    else doc["humidity"] = dhtHumidity;
+    doc["sensorError"] = dhtLastError;
+    doc["sensorErrorCount"] = dhtErrorCount;
+  }
   String json;
   serializeJson(doc, json);
   server.send(200, "application/json", json);
@@ -781,14 +990,26 @@ void handleHistory() {
 }
 
 void handleStatus() {
-  StaticJsonDocument<240> doc;
+  StaticJsonDocument<512> doc;
   doc["uptime"] = millis() / 1000;
   doc["version"] = FW_VERSION;
   doc["buildTarget"] = FW_BUILD_TARGET;
+  doc["board"] = BOARD_NAME;
+#if BOARD_HAS_ETH
+  doc["network"] = "ethernet";
+  doc["ip"] = ETH.localIP().toString();
+  doc["mac"] = ETH.macAddress();
+  doc["linkSpeedMbps"] = ETH.linkSpeed();
+#else
+  doc["network"] = "wifi";
+  doc["ip"] = WiFi.localIP().toString();
+  doc["mac"] = WiFi.macAddress();
+  doc["rssi"] = WiFi.RSSI();
+#endif
   doc["comfortMin"] = comfortMin;
   doc["comfortMax"] = comfortMax;
   doc["calibration"] = calibration;
-  doc["sensorType"] = useNTC ? "ntc" : "ds18b20";
+  doc["sensorType"] = sensorTypeName();
   String json;
   serializeJson(doc, json);
   server.send(200, "application/json", json);
@@ -811,8 +1032,8 @@ void handleSetComfort() {
     comfortMin = doc["comfortMin"] | comfortMin;
     comfortMax = doc["comfortMax"] | comfortMax;
     calibration = doc["calibration"] | calibration;
-    String type = doc["sensorType"] | "ds18b20";
-    useNTC = (type == "ntc");
+    String type = doc["sensorType"] | sensorTypeName();
+    sensorType = sensorTypeFromName(type);
     saveComfortToEEPROM();
     server.send(200, "application/json", "{\"status\":\"updated\"}");
   } else {
@@ -829,8 +1050,8 @@ void handleSetConfig() {
     comfortMin = doc["comfortMin"] | comfortMin;
     comfortMax = doc["comfortMax"] | comfortMax;
     calibration = doc["calibration"] | calibration;
-    String type = doc["sensorType"] | (useNTC ? "ntc" : "ds18b20");
-    useNTC = (type == "ntc");
+    String type = doc["sensorType"] | sensorTypeName();
+    sensorType = sensorTypeFromName(type);
 
     String newMeme = doc["memeBaseURL"] | memeBaseURL;
     String newCitace = doc["citaceURL"] | citaceURL;
@@ -897,7 +1118,7 @@ void handleGetConfig() {
   doc["comfortMin"] = comfortMin;
   doc["comfortMax"] = comfortMax;
   doc["calibration"] = calibration;
-  doc["sensorType"] = useNTC ? "ntc" : "ds18b20";
+  doc["sensorType"] = sensorTypeName();
   doc["memeBaseURL"] = memeBaseURL;
   doc["citaceURL"] = citaceURL;
   doc["odpoctyURL"] = odpoctyURL;
@@ -959,7 +1180,7 @@ float getDelta1h() {
 
 // --- HTTPS fetch helper (bez certifikátu pro jednoduchost) ---
 bool httpsGET(const char* url, String& payload) {
-  WiFiClientSecure client;
+  SecureClient client;
   client.setTimeout(12000);
   client.setInsecure();  // pokud chceš pevný cert, můžeme doplnit root CA
   HTTPClient https;
@@ -1068,10 +1289,40 @@ void handleOdpocty() {
   }
 }
 
+#if BOARD_HAS_ETH
+// Volá se z jiného vlákna (síťová úloha) – jen nastavujeme příznak a logujeme.
+void onNetEvent(arduino_event_id_t event) {
+  switch (event) {
+    case ARDUINO_EVENT_ETH_START:
+      ETH.setHostname(DEVICE_HOSTNAME);
+      break;
+    case ARDUINO_EVENT_ETH_CONNECTED:
+      Serial.println("[ETH] Kabel připojen");
+      break;
+    case ARDUINO_EVENT_ETH_GOT_IP:
+      Serial.print("[ETH] IP: ");
+      Serial.println(ETH.localIP());
+      netConnected = true;
+      break;
+    case ARDUINO_EVENT_ETH_LOST_IP:
+    case ARDUINO_EVENT_ETH_DISCONNECTED:
+    case ARDUINO_EVENT_ETH_STOP:
+      Serial.println("[ETH] Odpojeno");
+      netConnected = false;
+      break;
+    default:
+      break;
+  }
+}
+#endif
+
 void setup() {
   Serial.begin(115200);
   EEPROM.begin(16);
+#if ENABLE_DS18B20
   sensors.begin();
+#endif
+  dhtInit();
   loadComfortFromEEPROM();
   loadURLConfig();
   loadAuthConfig();
@@ -1082,7 +1333,30 @@ void setup() {
   minuteAvgTemp = temperature;  // do prvního commit-u ukaž aktuální
   lastMinuteCommit = millis();  // start 1min okna
 
-  WiFi.setHostname("ESP32_Temp_IT");
+#if BOARD_HAS_ETH
+  Network.onEvent(onNetEvent);
+  if (!ETH.begin(ETH_PHY_IP101, ETH_PHY_ADDR_CFG, 31, 52, 51, EMAC_CLK_EXT_IN)) {
+    Serial.println("[ETH] Start Ethernetu selhal (PHY nenalezen?)");
+  }
+  unsigned long ethWaitStart = millis();
+  while (!netConnected && millis() - ethWaitStart < 15000UL) {
+    delay(250);
+    Serial.print(".");
+  }
+  if (netConnected) Serial.println("\nEthernet připojen!");
+  else Serial.println("\n[ETH] Zatím bez IP (je zapojený kabel?), pokračuji – IP se vypíše po připojení.");
+  Serial.print("ESP MAC adresa: ");
+  Serial.println(ETH.macAddress());
+  Serial.print("ESP hostname: ");
+  Serial.println(DEVICE_HOSTNAME);
+  Serial.print("ComfortMin: ");
+  Serial.println(comfortMin);
+  Serial.print("ComfortMax: ");
+  Serial.println(comfortMax);
+  Serial.print("ESP IP adresa: ");
+  Serial.println(ETH.localIP());
+#else
+  WiFi.setHostname(DEVICE_HOSTNAME);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
@@ -1107,6 +1381,7 @@ void setup() {
   Serial.println(comfortMax);
   Serial.print("ESP IP adresa: ");
   Serial.println(WiFi.localIP());
+#endif
 
   // Inicializace historie
   for (int i = 0; i < HISTORY_SIZE; i++) history[i] = NAN;
@@ -1226,6 +1501,19 @@ void setup() {
             otaHandle = 0;
             return;
           }
+#ifdef FW_CHIP_ID
+          if (upload.currentSize >= 14) {
+            int chipId = (int)upload.buf[12] | ((int)upload.buf[13] << 8);
+            if (chipId != FW_CHIP_ID) {
+              otaLastError = String("Firmware je pro jiny cip (chip_id ") + chipId + ", tato deska " + FW_CHIP_ID + " = " + BOARD_NAME + ")";
+              otaLastErrorCode = (int)ESP_ERR_OTA_VALIDATE_FAILED;
+              otaLastSuccess = false;
+              esp_ota_abort(otaHandle);
+              otaHandle = 0;
+              return;
+            }
+          }
+#endif
         }
         esp_err_t err = esp_ota_write(otaHandle, (const void*)upload.buf, upload.currentSize);
         if (err != ESP_OK) {
@@ -1306,7 +1594,7 @@ void setup() {
 </style></head><body>
 <div class="wrap">
   <h1 class="title"><a href='/' style='text-decoration:none;color:#ffd700;'>🐥</a> Nastavení</h1>
-  <div class="version">Aktuální verze: <strong id="fwVersion">1.0.21</strong></div>
+  <div class="version">Aktuální verze: <strong id="fwVersion">1.1.0</strong></div>
 
   <div class="card">
     <h2 class="title">Konfigurace měření</h2>
@@ -1332,6 +1620,7 @@ void setup() {
         <select name="sensorType">
           <option value="ds18b20">DS18B20</option>
           <option value="ntc">NTC (analog)</option>
+          <option value="dht11">DHT11 (teplota + vlhkost)</option>
         </select>
         <div class="muted">Vyber typ fyzicky připojeného čidla. Při špatné volbě budou hodnoty nesmyslné.</div>
       </div>
@@ -1366,7 +1655,7 @@ void setup() {
       <div id="ntcVRefRow" class="row">
         <label>ADC referenční napětí (V)</label>
         <input type="number" min="0.1" max="5" step="0.01" name="ntcVRef">
-        <div class="muted">Pro ESP32-C3 typicky 3.30 V (podle napájení a kalibrace ADC).</div>
+        <div class="muted">Typicky 3.30 V (podle napájení a kalibrace ADC).</div>
       </div>
       <div id="ntcAdcMaxRow" class="row">
         <label>ADC maximum</label>
@@ -1428,7 +1717,7 @@ void setup() {
       <div class="row">
         <label>Firmware soubor (.bin)</label>
         <input id="otaFile" type="file" name="update" accept=".bin" required>
-        <div class="muted">Nahrávej pouze firmware pro ESP32-C3 z této aplikace.</div>
+        <div class="muted">Nahrávej pouze firmware z této aplikace pro stejnou desku (ESP32-C3 / ESP32-P4). Binárku pro jiný čip zařízení odmítne.</div>
       </div>
       <div class="ota-actions">
         <button id="otaBtn" type="submit">⬆️ Nahrát firmware</button>
@@ -1771,6 +2060,16 @@ void loop() {
       Serial.print(analogValue);
       Serial.print(" | NTC raw: ");
       Serial.print(lastRawTemperature);
+    } else if (sensorType == SENSOR_DHT11) {
+      Serial.print("DHT11 raw: ");
+      Serial.print(lastRawTemperature);
+      Serial.print(" °C | vlhkost: ");
+      Serial.print(dhtHumidity);
+      Serial.print(" % | chyba: ");
+      Serial.print(dhtLastError);
+      Serial.print(" (celkem ");
+      Serial.print(dhtErrorCount);
+      Serial.print(")");
     } else {
       Serial.print("DS18B20 raw: ");
       Serial.print(lastRawTemperature);
