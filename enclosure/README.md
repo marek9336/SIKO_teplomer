@@ -4,8 +4,9 @@
 
 - **Hlavní krabička**: deska leží na 4 sloupcích (kolíčky do montážních děr), RJ45 a USB-C vedou ven,
   BOOT/RESET jdou zmáčknout špendlíkem z boku. Větrání: nasávání dole vlevo, odvod nahoře ve víku.
-- **Komora čidla** je vedle, spojená jen kanálkem pro 3 kabely (15 mm vzduchová mezera), dole u stolu –
-  teplo z ESP stoupá nahoru a čidlo neohřívá. Dupont konektory zůstávají – při rozebrání se jen vytáhnou.
+- **Komora čidla** je přilepená v rohu u USB-C (společná stěna, kabely projdou otvorem v ní), dole u stolu –
+  teplo z ESP stoupá nahoru. Ohřev přes stěnu dorovnejte kalibrací v nastavení (Měření → kalibrace).
+  Dupont konektory zůstávají – při rozebrání se jen vytáhnou. Víčko komory se zasouvá bokem (nad ním je úchyt víka).
 - Víko drží 4 šrouby **M3 × 12** (samořezné do spodku). Víčko komory je nasouvací.
 
 Rozměry: prostor nad deskou 24 mm (PoE Module (B) sahá 19,5 mm + vzduch), pod deskou 25 mm (dupont konektory
