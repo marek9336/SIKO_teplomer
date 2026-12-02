@@ -8,7 +8,7 @@
   teplo z ESP stoupá nahoru a čidlo neohřívá. Dupont konektory zůstávají – při rozebrání se jen vytáhnou.
 - Víko drží 4 šrouby **M3 × 12** (samořezné do spodku). Víčko komory je nasouvací.
 
-Rozměry: prostor nad deskou 24 mm (PoE Module (B) sahá 19,5 mm + vzduch), pod deskou 32 mm (dupont konektory
+Rozměry: prostor nad deskou 24 mm (PoE Module (B) sahá 19,5 mm + vzduch), pod deskou 25 mm (dupont konektory
 a ohyb kabelů), přední sloupky mají pod deskou tenký krk Ø 2,6 mm v délce 10 mm kvůli tlačítkům BOOT/RESET.
 
 ## Tisk (Ender 3)
