@@ -373,30 +373,19 @@ bool requireAuth() {
   return false;
 }
 
-String selectMemeURL() {
+// Klíč obrázku podle teploty (ok_1, zima_1..3, horko_1..3, error); vlastní odkazy řeší dashboard (UI cfg.img)
+const char* selectMemeKey() {
   float temp = getAveragedTemperature();
-
-  Serial.print("Teplota: ");
-  Serial.println(temp);
-
-  if (isnan(temp) || temp <= -999) {
-    return memeBaseURL + "error.png";
-  } else if (temp < (comfortMin - 2.0)) {
-    return memeBaseURL + "zima_3.png";
-  } else if (temp < (comfortMin - 1.0)) {
-    return memeBaseURL + "zima_2.png";
-  } else if (temp < comfortMin) {
-    return memeBaseURL + "zima_1.png";
-  } else if (temp > (comfortMax + 2.0)) {
-    return memeBaseURL + "horko_3.png";
-  } else if (temp > (comfortMax + 1.0)) {
-    return memeBaseURL + "horko_2.png";
-  } else if (temp > comfortMax) {
-    return memeBaseURL + "horko_1.png";
-  } else {
-    return memeBaseURL + "ok_1.png";
-  }
+  if (isnan(temp) || temp <= -999) return "error";
+  if (temp < (comfortMin - 2.0)) return "zima_3";
+  if (temp < (comfortMin - 1.0)) return "zima_2";
+  if (temp < comfortMin) return "zima_1";
+  if (temp > (comfortMax + 2.0)) return "horko_3";
+  if (temp > (comfortMax + 1.0)) return "horko_2";
+  if (temp > comfortMax) return "horko_1";
+  return "ok_1";
 }
+String selectMemeURL() { return memeBaseURL + selectMemeKey() + ".png"; }
 
 // --- HTML stránky: zdroj ve web/*.html, gzip verze generuje tools/build_web.py do web_pages.h ---
 #include "web_pages.h"
@@ -766,8 +755,9 @@ void handleStatus() {
 }
 
 void handleMeme() {
-  StaticJsonDocument<200> doc;
+  StaticJsonDocument<512> doc;
   doc["meme"] = selectMemeURL();
+  doc["key"] = selectMemeKey();
   String json;
   serializeJson(doc, json);
   server.send(200, "application/json", json);
@@ -1084,7 +1074,7 @@ bool jsonBool(JsonVariantConst v, bool def) {
 // ============================================================================
 //  Vzhled stránky (ukládá se v NVS "uicfg"; výchozí hodnoty má dashboard v JS)
 // ============================================================================
-#define UI_CFG_MAX 2000
+#define UI_CFG_MAX 3500   // vč. pořadí a vlastních odkazů obrázků (NVS řetězec max ~4000 B)
 #define UI_TEXT_MAX 3000
 String uiCfgJson = "{}";
 String uiCss = "";
@@ -1092,7 +1082,7 @@ String uiHtop = "";
 String uiHbot = "";
 
 void parseUiFlags() {
-  DynamicJsonDocument d(3072);
+  DynamicJsonDocument d(6144);
   if (deserializeJson(d, uiCfgJson)) {
     uiBtc = uiCitace = uiOdpocty = true;
     return;

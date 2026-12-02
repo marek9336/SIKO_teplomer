@@ -14,7 +14,7 @@ Deska se pozná automaticky podle čipu zvoleného v Arduino IDE.
 - Měření teploty přes DS18B20, NTC nebo DHT11 (DHT11 i vlhkost)
 - Dashboard (`/`): hodiny, hvězdné datum, internetový čas, odpočet do oběda, teplota, meme obrázek,
   citace, odpočty událostí, cena BTC – **vše jde zapnout/vypnout v nastavení**
-- **Vzhled stránky** v `/settings`: název, ikona, čas oběda, barvy, velikost písma, počet odpočtů,
+- **Vzhled stránky** v `/settings`: pořadí komponent (přetažením), vlastní odkazy obrázků, název, ikona, čas oběda, barvy, velikost písma, počet odpočtů,
   vlastní CSS a vlastní HTML komponenty (i se `<script>`) – bez zásahu do kódu
 - **Aktualizace**: hledání nových verzí na GitHubu, ruční i automatická instalace (v nastavenou hodinu),
   kontrola SHA-256 a typu čipu. Nastavení zařízení se aktualizací nemění.

@@ -75,6 +75,13 @@ function applyUi(data) {
   r.setProperty("--scale", (Number(UI.fontScale) || 100) / 100);
   $("title").textContent = UI.title;
   $("titleIcon").textContent = UI.titleIcon || "⚙️";
+  // pořadí komponent (UI.order = seznam data-c; chybějící zůstanou za nimi ve výchozím pořadí)
+  if (Array.isArray(UI.order)) {
+    const anchor = document.querySelector("body > script");
+    const els = [...document.querySelectorAll("body > [data-c]")];
+    const pos = k => { const i = UI.order.indexOf(k); return i < 0 ? 1000 + els.findIndex(e => e.dataset.c === k) : i; };
+    els.sort((x, y) => pos(x.dataset.c) - pos(y.dataset.c)).forEach(el => document.body.insertBefore(el, anchor));
+  }
   document.querySelectorAll("[data-c]").forEach(el => {
     el.style.display = on(el.getAttribute("data-c")) ? (el.tagName === "IMG" ? "inline" : "block") : "none";
   });
@@ -148,7 +155,8 @@ async function updateData() {
     }
     if (on("meme")) {
       const m = await fetch("/api/meme").then(r => r.json());
-      if ($("meme").src !== m.meme) $("meme").src = m.meme;
+      const src = (UI.img && m.key && UI.img[m.key]) || m.meme;  // vlastní odkaz z nastavení vzhledu
+      if ($("meme").src !== src) $("meme").src = src;
     }
     bindValues();
   } catch (e) { document.title = UI.title + " - --°C"; console.error(e); }

@@ -42,6 +42,16 @@
   .api th { color:var(--muted); font-weight:normal; }
   .api a { color:#9cf; overflow-wrap:anywhere; }
   pre.ex { background:#111; border:1px solid #333; border-radius:8px; padding:8px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:0.88em; }
+  .order { list-style:none; padding:0; margin:6px 0; max-width:520px; }
+  .order li { display:flex; align-items:center; gap:8px; padding:6px 8px; margin:3px 0; background:#1b1b1b; border:1px solid var(--line); border-radius:8px; }
+  .order li.drag { opacity:.4; }
+  .order li.over { border-color:var(--gold); }
+  .order .h { cursor:grab; color:var(--muted); user-select:none; padding:0 4px; }
+  .order label { flex:1; display:flex; gap:8px; align-items:center; margin:0; }
+  .order button { padding:2px 8px; font-size:0.85em; }
+  .imgs .row { display:flex; gap:8px; align-items:center; }
+  .imgs label { width:120px; margin:0; flex:none; }
+  .imgs img { width:40px; height:40px; object-fit:contain; background:#111; border-radius:6px; flex:none; }
   .toast { position:fixed; right:16px; top:16px; background:#1f6f3d; color:#fff; border:1px solid #2f9d58; border-radius:10px; padding:10px 14px; opacity:0; transform:translateY(-8px); transition:all .25s ease; z-index:9999; pointer-events:none; }
   .toast.show { opacity:1; transform:translateY(0); }
 </style></head><body>
@@ -141,14 +151,20 @@
     <form id="uiForm">
       <div class="row"><label>Název teploměru</label><input type="text" name="title" maxlength="60"></div>
       <div class="row"><label>Ikona za názvem (odkaz do nastavení)</label><input type="text" name="titleIcon" maxlength="8" style="max-width:120px;"></div>
-      <h3>Zobrazit</h3>
-      <div id="uiShow" class="checks"></div>
+      <h3>Zobrazit a pořadí</h3>
+      <div class="muted">Pořadí změníš přetažením za ☰ (na mobilu šipkami). Zaškrtnuté se zobrazí.</div>
+      <ul id="uiShow" class="order"></ul>
+      <div class="row"><label class="inline"><input type="checkbox" data-show="updateBadge"> Ikonka nové verze firmware (vedle názvu)</label></div>
       <h3>Oběd a čas</h3>
       <div class="row"><label>Čas oběda</label><input type="time" name="lunchTime"></div>
       <div class="row"><label>Text odpočtu oběda</label><input type="text" name="lunchLabel" maxlength="60"></div>
       <div class="row"><label class="inline"><input type="checkbox" name="lunchWeekdays"> Oběd jen v pracovní dny (přes víkend odpočítávat do pondělí)</label></div>
       <div class="row"><label>Popisek internetového času</label><input type="text" name="beatsLabel" maxlength="60"></div>
       <div class="row"><label>Počet zobrazených odpočtů</label><input type="number" name="countdownCount" min="1" max="10" step="1"></div>
+      <h3>Obrázky podle teploty</h3>
+      <div class="muted">Vlastní odkaz na obrázek (např. z vašeho serveru). Prázdné = výchozí ze složky v „Zdroje dat“.
+        Teploměr obrázky neukládá – prohlížeč si je stáhne přímo z odkazu.</div>
+      <div id="uiImgs" class="imgs"></div>
       <h3>Barvy a písmo</h3>
       <div class="row"><label>Velikost písma (%)</label><input type="number" name="fontScale" min="50" max="200" step="5"></div>
       <div class="row"><label>Pozadí / text / zvýraznění</label>
@@ -229,7 +245,7 @@
 
   <section class="card" id="sec-api">
     <h2>🔌 API pro monitoring</h2>
-    <p class="lead">Čtení je bez přihlášení (GET). Adresy níže už obsahují IP tohoto teploměru – kliknutím je otevřeš.</p>
+    <p class="lead">Čtení je bez přihlášení (GET). Adresy obsahují aktuální IP tohoto teploměru – stačí zkopírovat.</p>
     <h3>Jednotlivá čísla (text)</h3>
     <p class="muted"><code>/api/value?name=…</code> vrátí jen číslo, např. <code>21.43</code>. Když ještě není naměřeno, odpoví stavem 503.</p>
     <table class="api"><tr><th>name</th><th>Význam</th><th>Adresa</th></tr><tbody id="apiValues"></tbody></table>
@@ -247,8 +263,8 @@
 </div>
 <div id="toast" class="toast">Uloženo</div>
 <script>
-(function(){
-  const b = location.origin, q = s => document.getElementById(s);
+function apiRender(b){
+  const q = s => document.getElementById(s);
   const a = u => '<a href="' + u + '" target="_blank">' + u + '</a>';
   [["temperature","teplota zobrazená na stránce (průměr podle nastavení Měření)"],["now","okamžitá teplota (poslední měření, s kalibrací)"],
    ["avg1m","průměr 1 min"],["avg5m","průměr 5 min"],["avg15m","průměr 15 min"],["avg1h","průměr 1 h"],
@@ -260,7 +276,11 @@
      "<tr><td>" + a(b + r[0]) + "</td><td>" + r[1] + "</td></tr>"));
   q("apiZabbix").textContent = "Teplota 15 min:   " + b + "/api/value?name=avg15m\nTeplota aktuální: " + b + "/api/value?name=now\nVlhkost:          " + b + "/api/value?name=humidity";
   q("apiCurl").textContent = "curl " + b + "/api/value?name=avg15m\ncurl " + b + "/api/temp\n# PowerShell:\n(Invoke-RestMethod " + b + "/api/temp).avg15m";
-})();
+}
+apiRender(location.origin);
+fetch("/api/status").then(r => r.json()).then(s => {
+  if (s.ip && s.ip !== "0.0.0.0") { document.getElementById("apiValues").innerHTML = ""; document.getElementById("apiJson").innerHTML = ""; apiRender("http://" + s.ip); }
+}).catch(() => {});
 fetch("/api/status").then(r => r.json()).then(s => {
   if (s.network !== "wifi") return;  // ESP32-P4-ETH: Wi-Fi nemá
   document.getElementById("sec-wifi").style.display = "block";
@@ -292,23 +312,65 @@ const UI_DEFAULTS = {
   lunchTime: "11:40", lunchLabel: "Oběd bude za", lunchWeekdays: 0,
   beatsLabel: "Internetový čas", countdownCount: 3, fontScale: 100, bg: "#1e1e1e", fg: "#f0f0f0", accent: "#00d1b2"
 };
-const UI_LABELS = { stardate:"Hvězdné datum", clock:"Hodiny a datum", beats:"Internetový čas (beaty)", lunchBeats:"Oběd v beatech",
-  lunch:"Odpočet do oběda", temp:"Teplota", humidity:"Vlhkost (jen DHT11)", delta:"Změna za hodinu", meme:"Obrázek podle teploty",
-  btc:"Cena BTC", citace:"Citace", odpocty:"Odpočty událostí", customTop:"Vlastní komponenta nahoře", customBottom:"Vlastní komponenta dole", updateBadge:"Ikonka nové verze firmware" };
+const UI_LABELS = { customTop:"Vlastní komponenta nahoře", stardate:"Hvězdné datum", clock:"Hodiny a datum", beats:"Internetový čas (beaty)",
+  lunchBeats:"Oběd v beatech", lunch:"Odpočet do oběda", temp:"Teplota", humidity:"Vlhkost (jen DHT11)", delta:"Změna za hodinu",
+  meme:"Obrázek podle teploty", btc:"Cena BTC", citace:"Citace", odpocty:"Odpočty událostí", customBottom:"Vlastní komponenta dole" };
+const UI_ORDER = Object.keys(UI_LABELS);  // výchozí pořadí = pořadí na hlavní stránce
+const UI_IMGS = { ok_1:"V pohodě", zima_1:"Zima 1", zima_2:"Zima 2", zima_3:"Zima 3", horko_1:"Horko 1", horko_2:"Horko 2", horko_3:"Horko 3", error:"Chyba čidla" };
 const uiForm = document.getElementById("uiForm");
+const uiShow = document.getElementById("uiShow");
+let dragLi = null;
+function uiRenderOrder(order){
+  const keys = order.filter(k => UI_LABELS[k]).concat(UI_ORDER.filter(k => !order.includes(k)));
+  uiShow.innerHTML = "";
+  keys.forEach(k => {
+    const li = document.createElement("li");
+    li.draggable = true; li.dataset.k = k;
+    li.innerHTML = '<span class="h" title="Přetáhni">☰</span><label><input type="checkbox" data-show="' + k + '"> ' + UI_LABELS[k] +
+      '</label><button type="button" data-mv="-1" title="Nahoru">▲</button><button type="button" data-mv="1" title="Dolů">▼</button>';
+    uiShow.appendChild(li);
+  });
+}
+uiShow.addEventListener("click", e => {
+  const b = e.target.closest("button[data-mv]"); if (!b) return;
+  const li = b.closest("li");
+  if (b.dataset.mv === "-1" && li.previousElementSibling) uiShow.insertBefore(li, li.previousElementSibling);
+  if (b.dataset.mv === "1" && li.nextElementSibling) uiShow.insertBefore(li.nextElementSibling, li);
+});
+uiShow.addEventListener("dragstart", e => { dragLi = e.target.closest("li"); dragLi.classList.add("drag"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", dragLi.dataset.k); });
+uiShow.addEventListener("dragend", () => { if (dragLi) dragLi.classList.remove("drag"); dragLi = null; uiShow.querySelectorAll(".over").forEach(x => x.classList.remove("over")); });
+uiShow.addEventListener("dragover", e => {
+  const li = e.target.closest("li"); if (!dragLi || !li || li === dragLi) return;
+  e.preventDefault();
+  const r = li.getBoundingClientRect();
+  uiShow.insertBefore(dragLi, (e.clientY - r.top) > r.height / 2 ? li.nextElementSibling : li);
+});
+uiShow.addEventListener("drop", e => e.preventDefault());
 (function(){
-  const box = document.getElementById("uiShow");
-  for (const k in UI_LABELS) {
-    const l = document.createElement("label");
-    l.innerHTML = '<input type="checkbox" data-show="' + k + '"> ' + UI_LABELS[k];
-    box.appendChild(l);
-  }
+  const box = document.getElementById("uiImgs");
+  for (const k in UI_IMGS) box.insertAdjacentHTML("beforeend", '<div class="row"><label>' + UI_IMGS[k] + '</label><input type="text" class="wide" data-img="' + k +
+    '" maxlength="200"><img alt="" data-prev="' + k + '"></div>');
+  box.addEventListener("input", e => { if (e.target.dataset.img) uiImgPrev(e.target); });
   const hs = document.getElementById("updHour");
   hs.add(new Option("kdykoli", "-1"));
   for (let h = 0; h < 24; h++) hs.add(new Option(h + ":00", String(h)));
 })();
+let memeBase = "";
+function uiImgPrev(inp){
+  const im = document.querySelector('[data-prev="' + inp.dataset.img + '"]');
+  const u = inp.value.trim() || (memeBase ? memeBase + inp.dataset.img + ".png" : "");
+  im.onerror = () => im.style.visibility = "hidden"; im.onload = () => im.style.visibility = "visible";
+  if (im.getAttribute("src") !== u) { if (u) im.src = u; else { im.removeAttribute("src"); im.style.visibility = "hidden"; } }
+}
+fetch("/api/config").then(r => r.json()).then(c => {
+  memeBase = c.memeBaseURL || "";
+  document.querySelectorAll("[data-img]").forEach(i => { i.placeholder = memeBase + i.dataset.img + ".png"; uiImgPrev(i); });
+}).catch(() => {});
 function uiFill(data){
   const c = Object.assign({}, UI_DEFAULTS, (data && data.cfg) || {});
+  uiRenderOrder(Array.isArray(c.order) ? c.order : UI_ORDER);
+  const img = c.img || {};
+  document.querySelectorAll("[data-img]").forEach(i => { i.value = img[i.dataset.img] || ""; uiImgPrev(i); });
   c.show = Object.assign({}, UI_DEFAULTS.show, (data && data.cfg && data.cfg.show) || {});
   for (const k of ["title","titleIcon","lunchTime","lunchLabel","beatsLabel","countdownCount","fontScale","bg","fg","accent"]) uiForm[k].value = c[k];
   uiForm.lunchWeekdays.checked = !!Number(c.lunchWeekdays);
@@ -328,6 +390,9 @@ uiForm.addEventListener("submit", e => {
   cfg.fontScale = Number(uiForm.fontScale.value) || 100;
   cfg.lunchWeekdays = uiForm.lunchWeekdays.checked ? 1 : 0;
   document.querySelectorAll("[data-show]").forEach(cb => cfg.show[cb.dataset.show] = cb.checked ? 1 : 0);
+  cfg.order = [...uiShow.children].map(li => li.dataset.k);
+  cfg.img = {};
+  document.querySelectorAll("[data-img]").forEach(i => { const v = i.value.trim(); if (v) cfg.img[i.dataset.img] = v; });
   uiSave({ cfg, css: uiForm.css.value, htop: uiForm.htop.value, hbot: uiForm.hbot.value })
     .then(() => showToast("Vzhled uložen")).catch(err => alert("Chyba: " + err.message));
 });
