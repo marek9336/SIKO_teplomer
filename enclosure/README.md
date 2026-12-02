@@ -8,9 +8,8 @@
   teplo z ESP stoupá nahoru a čidlo neohřívá. Dupont konektory zůstávají – při rozebrání se jen vytáhnou.
 - Víko drží 4 šrouby **M3 × 12** (samořezné do spodku). Víčko komory je nasouvací.
 
-> ⚠️ **STL zatím odpovídají starší verzi** (bez PoE modulu, nízké sloupky). `krabicka.scad` je aktuální:
-> prostor nad deskou 21 mm pro PoE Module (B), pod deskou 32 mm pro dupont konektory, tenké přední sloupky.
-> Do přegenerování exportuj STL z OpenSCADu sám (níže).
+Rozměry: prostor nad deskou 24 mm (PoE Module (B) sahá 19,5 mm + vzduch), pod deskou 32 mm (dupont konektory
+a ohyb kabelů), přední sloupky mají pod deskou tenký krk Ø 2,6 mm kvůli tlačítkům BOOT/RESET.
 
 ## Tisk (Ender 3)
 | díl | soubor | orientace | poznámka |
@@ -25,5 +24,5 @@ PETG nebo PLA, vrstva 0,2 mm, 3 perimetry, výplň 20 %.
 ## Úpravy
 Model je parametrický: `krabicka.scad` v OpenSCADu, rozměry nahoře v souboru. Rozměry desky jsou z výkresu
 Waveshare (21,0 × 77,9 mm, díry 1,4/19,6 × 22,2/76,3 mm). **Odhadnuté** (doměř pravítkem): výška RJ45 (`rj_h`),
-přesah RJ45 (`rj_over`), prostor pro PoE modul (`top_h`). Export: `openscad -D part=1 -o base.stl krabicka.scad`
+přesah RJ45 (`rj_over`); PoE modul je změřený (`top_h`). Export: `openscad -D part=1 -o base.stl krabicka.scad`
 (1 base, 2 lid, 3 podcap, 4 fittest).
