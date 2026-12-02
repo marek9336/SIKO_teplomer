@@ -34,7 +34,7 @@ usb_open = [12.5, 7.5];   // otvor pro konektor kabelu USB-C (š × v)
 top_h = 24;          // prostor nad DPS: PoE Module (B) sahá 19,5 mm (změřeno) + ~4 mm vzduch na větrání
 // PoE Module (B): leží nad DPS cca od 20 do 56 mm od hrany u RJ45, šířkou jako DPS (vejde se do side_room)
 bot_h = 32;          // prostor pod DPS: kolíky + dupont konektory (~18 mm) + ohyb kabelů do kanálku
-front_thin = 8;      // přední sloupky (u RJ45): tenká část pod DPS – vedle jsou tlačítka BOOT/RESET
+front_thin = 10;     // přední sloupky (u RJ45): tenká část pod DPS – vedle jsou tlačítka BOOT/RESET
 btn_y = 17.2;        // boční tlačítka BOOT/RESET (vzdálenost od hrany u RJ45)
 
 // ---------- komora čidla (DHT11 modul 28 × 12 mm + konektory) ----------
