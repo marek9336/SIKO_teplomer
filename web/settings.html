@@ -37,18 +37,23 @@
   progress { width:100%; height:18px; margin-top:8px; }
   #otaLog { background:#0f0f0f; color:#b9f7b9; border:1px solid #333; border-radius:8px; padding:8px; min-height:60px; white-space:pre-wrap; overflow-wrap:anywhere; margin:8px 0 0; }
   code { background:#111; padding:1px 4px; border-radius:4px; }
+  .api { width:100%; border-collapse:collapse; font-size:0.9em; margin-top:6px; }
+  .api td, .api th { border-bottom:1px solid var(--line); padding:6px 4px; text-align:left; vertical-align:top; }
+  .api th { color:var(--muted); font-weight:normal; }
+  .api a { color:#9cf; overflow-wrap:anywhere; }
+  pre.ex { background:#111; border:1px solid #333; border-radius:8px; padding:8px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:0.88em; }
   .toast { position:fixed; right:16px; top:16px; background:#1f6f3d; color:#fff; border:1px solid #2f9d58; border-radius:10px; padding:10px 14px; opacity:0; transform:translateY(-8px); transition:all .25s ease; z-index:9999; pointer-events:none; }
   .toast.show { opacity:1; transform:translateY(0); }
 </style></head><body>
 <div class="wrap">
   <header>
     <h1><a href='/'>🐥</a> Nastavení teploměru</h1>
-    <div class="version">Verze firmware: <strong id="fwVersion">1.2.1</strong><a id="updBadge" href="#sec-update">⬆️ nová verze</a></div>
+    <div class="version">Verze firmware: <strong id="fwVersion">1.2.2</strong><a id="updBadge" href="#sec-update">⬆️ nová verze</a></div>
   </header>
   <nav>
     <a href="#sec-measure">🌡️ Měření</a><a href="#sec-data">🔗 Zdroje dat</a><a href="#sec-ui">🎨 Vzhled</a>
     <a href="#sec-wifi" id="navWifi" style="display:none;">📶 Wi-Fi</a><a href="#sec-security">🔐 Zabezpečení</a>
-    <a href="#sec-update">⬆️ Aktualizace</a><a href="#sec-backup">💾 Záloha</a>
+    <a href="#sec-update">⬆️ Aktualizace</a><a href="#sec-backup">💾 Záloha</a><a href="#sec-api">🔌 API</a>
   </nav>
 
   <section class="card" id="sec-measure">
@@ -221,9 +226,41 @@
       <button type="button" onclick="importConfig()">⬆️ Obnovit ze zálohy</button>
     </div>
   </section>
+
+  <section class="card" id="sec-api">
+    <h2>🔌 API pro monitoring</h2>
+    <p class="lead">Čtení je bez přihlášení (GET). Adresy níže už obsahují IP tohoto teploměru – kliknutím je otevřeš.</p>
+    <h3>Jednotlivá čísla (text)</h3>
+    <p class="muted"><code>/api/value?name=…</code> vrátí jen číslo, např. <code>21.43</code>. Když ještě není naměřeno, odpoví stavem 503.</p>
+    <table class="api"><tr><th>name</th><th>Význam</th><th>Adresa</th></tr><tbody id="apiValues"></tbody></table>
+    <h3>Vše najednou (JSON)</h3>
+    <table class="api"><tr><th>Adresa</th><th>Obsah</th></tr><tbody id="apiJson"></tbody></table>
+    <h3>Zabbix</h3>
+    <p class="muted">Položka typu <b>HTTP agent</b>, typ informace <i>Numeric (float)</i>, interval např. <code>1m</code>:</p>
+    <pre class="ex" id="apiZabbix"></pre>
+    <p class="muted">Nebo jedna položka s JSONem z <code>/api/temp</code> a závislé položky s předzpracováním <b>JSONPath</b>
+      (<code>$.avg15m</code>, <code>$.now</code>, <code>$.humidity</code>…). Průměry počítá teploměr z měření každou sekundu;
+      hned po startu jsou z kratší doby (15min průměr je úplný po 15 minutách, 1h po hodině).</p>
+    <h3>Příkazová řádka</h3>
+    <pre class="ex" id="apiCurl"></pre>
+  </section>
 </div>
 <div id="toast" class="toast">Uloženo</div>
 <script>
+(function(){
+  const b = location.origin, q = s => document.getElementById(s);
+  const a = u => '<a href="' + u + '" target="_blank">' + u + '</a>';
+  [["temperature","teplota zobrazená na stránce (průměr podle nastavení Měření)"],["now","okamžitá teplota (poslední měření, s kalibrací)"],
+   ["avg1m","průměr 1 min"],["avg5m","průměr 5 min"],["avg15m","průměr 15 min"],["avg1h","průměr 1 h"],
+   ["delta1h","změna teploty za poslední hodinu"],["humidity","vlhkost % (jen DHT11)"],["humidityAvg15m","vlhkost – průměr 15 min (DHT11)"],
+   ["uptime","doba běhu v sekundách"]].forEach(r => q("apiValues").insertAdjacentHTML("beforeend",
+     "<tr><td><code>" + r[0] + "</code></td><td>" + r[1] + "</td><td>" + a(b + "/api/value?name=" + r[0]) + "</td></tr>"));
+  [["/api/temp","teplota: now, avg1m/5m/15m/1h, delta1h, vlhkost, chyby čidla"],["/api/status","verze firmware, deska, síť, IP, MAC, uptime, stav aktualizace"],
+   ["/api/history","teplota po 5 s za posledních 24 min (pole, nejstarší první)"]].forEach(r => q("apiJson").insertAdjacentHTML("beforeend",
+     "<tr><td>" + a(b + r[0]) + "</td><td>" + r[1] + "</td></tr>"));
+  q("apiZabbix").textContent = "Teplota 15 min:   " + b + "/api/value?name=avg15m\nTeplota aktuální: " + b + "/api/value?name=now\nVlhkost:          " + b + "/api/value?name=humidity";
+  q("apiCurl").textContent = "curl " + b + "/api/value?name=avg15m\ncurl " + b + "/api/temp\n# PowerShell:\n(Invoke-RestMethod " + b + "/api/temp).avg15m";
+})();
 fetch("/api/status").then(r => r.json()).then(s => {
   if (s.network !== "wifi") return;  // ESP32-P4-ETH: Wi-Fi nemá
   document.getElementById("sec-wifi").style.display = "block";

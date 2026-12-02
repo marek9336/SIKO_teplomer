@@ -31,7 +31,8 @@ rj_over = 3.5;       // o kolik RJ45 přečnívá přes hranu DPS
 rj_x = pcb_w / 2;    // střed RJ45 napříč
 usb_x = pcb_w / 2;   // střed USB-C napříč
 usb_open = [12.5, 7.5];   // otvor pro konektor kabelu USB-C (š × v)
-top_h = 18;          // prostor nad DPS (RJ45 13,8 + PoE modul) – zvětši, pokud je PoE modul vyšší
+top_h = 21;          // prostor nad DPS: PoE Module (B) nasazený nad deskou sahá ~18 mm (z fotky) + rezerva
+// PoE Module (B): leží nad DPS cca od 20 do 56 mm od hrany u RJ45, šířkou jako DPS (vejde se do side_room)
 bot_h = 32;          // prostor pod DPS: kolíky + dupont konektory (~18 mm) + ohyb kabelů do kanálku
 front_thin = 8;      // přední sloupky (u RJ45): tenká část pod DPS – vedle jsou tlačítka BOOT/RESET
 btn_y = 17.2;        // boční tlačítka BOOT/RESET (vzdálenost od hrany u RJ45)

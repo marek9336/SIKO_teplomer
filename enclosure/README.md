@@ -8,6 +8,10 @@
   teplo z ESP stoupá nahoru a čidlo neohřívá. Dupont konektory zůstávají – při rozebrání se jen vytáhnou.
 - Víko drží 4 šrouby **M3 × 12** (samořezné do spodku). Víčko komory je nasouvací.
 
+> ⚠️ **STL zatím odpovídají starší verzi** (bez PoE modulu, nízké sloupky). `krabicka.scad` je aktuální:
+> prostor nad deskou 21 mm pro PoE Module (B), pod deskou 32 mm pro dupont konektory, tenké přední sloupky.
+> Do přegenerování exportuj STL z OpenSCADu sám (níže).
+
 ## Tisk (Ender 3)
 | díl | soubor | orientace | poznámka |
 |---|---|---|---|

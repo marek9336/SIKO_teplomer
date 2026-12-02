@@ -61,7 +61,7 @@ typedef WiFiClient PlainClient;
 #include <esp_err.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.2.1"
+#define FW_VERSION "1.2.2"
 #if BOARD_HAS_ETH
 #define FW_BUILD_TARGET "esp32:esp32:esp32p4"
 #else
@@ -311,6 +311,7 @@ unsigned long lastUpdateTime = 0;
 // --- Historie (oprava na 288) ---
 #define HISTORY_SIZE 288
 float history[HISTORY_SIZE];
+float humHistory[HISTORY_SIZE];  // vlhkost po 5 s (jen DHT11), stejný index jako history
 int historyIndex = 0;
 int historyCount = 0;
 
@@ -571,6 +572,7 @@ void readTemperature() {
 
 // --- Helper: kruhové přidání do historie (chronologicky) ---
 void pushHistory(float v) {
+  humHistory[historyIndex] = (sensorType == SENSOR_DHT11) ? dhtHumidity : NAN;
   history[historyIndex] = v;
   historyIndex = (historyIndex + 1) % HISTORY_SIZE;
   if (historyCount < HISTORY_SIZE) historyCount++;
@@ -598,6 +600,19 @@ float averageFromRecentHistorySec(int windowSec) {
   }
   if (valid == 0) return NAN;
   return sum / valid;
+}
+
+// Průměr vlhkosti za posledních windowSec sekund (z 5s historie)
+float averageHumiditySec(int windowSec) {
+  int n = (windowSec + 4) / 5;
+  if (n > historyCount) n = historyCount;
+  float sum = 0.0f;
+  int valid = 0;
+  for (int i = 0; i < n; i++) {
+    float v = humHistory[(historyIndex - 1 - i + HISTORY_SIZE) % HISTORY_SIZE];
+    if (!isnan(v)) { sum += v; valid++; }
+  }
+  return valid ? sum / valid : NAN;
 }
 
 float averageFromRecentMinuteHistory(int windowMinutes) {
@@ -640,8 +655,45 @@ float getAveragedTemperature() {
 }
 
 // --- API handlery ---
+// NaN → null v JSONu
+void setNum(JsonDocument& doc, const char* key, float v) {
+  if (isnan(v)) doc[key] = (char*)0;
+  else doc[key] = roundf(v * 100.0f) / 100.0f;
+}
+
+// Hodnota podle jména – pro /api/value (monitoring, Zabbix). NaN = zatím nic nenaměřeno.
+bool metricByName(const String& n, float& v) {
+  if (n == "temperature") v = getAveragedTemperature();
+  else if (n == "now") v = temperature;
+  else if (n == "avg1m") v = averageFromRecentHistorySec(60);
+  else if (n == "avg5m") v = averageFromRecentHistorySec(5 * 60);
+  else if (n == "avg15m") v = averageFromRecentHistorySec(15 * 60);
+  else if (n == "avg1h") v = averageFromRecentMinuteHistory(60);
+  else if (n == "delta1h") v = getDelta1h();
+  else if (n == "humidity") v = (sensorType == SENSOR_DHT11) ? dhtHumidity : NAN;
+  else if (n == "humidityAvg15m") v = (sensorType == SENSOR_DHT11) ? averageHumiditySec(15 * 60) : NAN;
+  else if (n == "uptime") v = millis() / 1000;
+  else return false;
+  return true;
+}
+
+// GET /api/value?name=avg15m → jen číslo jako text (pro jednoduché monitorovací nástroje)
+void handleValue() {
+  String n = server.hasArg("name") ? server.arg("name") : String("temperature");
+  float v;
+  if (!metricByName(n, v)) {
+    server.send(400, "text/plain", "neznama hodnota; povolene: temperature now avg1m avg5m avg15m avg1h delta1h humidity humidityAvg15m uptime");
+    return;
+  }
+  if (isnan(v)) {
+    server.send(503, "text/plain", "zatim nenamereno");
+    return;
+  }
+  server.send(200, "text/plain", n == "uptime" ? String((unsigned long)v) : String(v, 2));
+}
+
 void handleTemp() {
-  StaticJsonDocument<384> doc;
+  StaticJsonDocument<768> doc;
   int analogRaw = useNTC ? analogRead(THERMISTOR_PIN) : -1;
   float tAvg = getAveragedTemperature();
   doc["temperature"] = isnan(tAvg) ? -999.0 : tAvg;
@@ -651,7 +703,15 @@ void handleTemp() {
   doc["calibratedTemperature"] = isnan(temperature) ? -999.0 : temperature;
   doc["sensorType"] = sensorTypeName();
   doc["analogRaw"] = analogRaw;
+  doc["avgMode"] = tempAvgMode;
+  setNum(doc, "now", temperature);
+  setNum(doc, "avg1m", averageFromRecentHistorySec(60));
+  setNum(doc, "avg5m", averageFromRecentHistorySec(5 * 60));
+  setNum(doc, "avg15m", averageFromRecentHistorySec(15 * 60));
+  setNum(doc, "avg1h", averageFromRecentMinuteHistory(60));
+  doc["uptime"] = millis() / 1000;
   if (sensorType == SENSOR_DHT11) {
+    setNum(doc, "humidityAvg15m", averageHumiditySec(15 * 60));
     if (isnan(dhtHumidity)) doc["humidity"] = (char*)0;  // null = zatím nic nenaměřeno
     else doc["humidity"] = dhtHumidity;
     doc["sensorError"] = dhtLastError;
@@ -847,7 +907,7 @@ void handleClearHistory() {
     return;
   }
 
-  for (int i = 0; i < HISTORY_SIZE; i++) history[i] = NAN;
+  for (int i = 0; i < HISTORY_SIZE; i++) history[i] = humHistory[i] = NAN;
   historyIndex = 0;
   historyCount = 0;
 
@@ -1725,7 +1785,7 @@ void setup() {
   configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
 
   // Inicializace historie
-  for (int i = 0; i < HISTORY_SIZE; i++) history[i] = NAN;
+  for (int i = 0; i < HISTORY_SIZE; i++) history[i] = humHistory[i] = NAN;
   historyCount = 0;
 
   server.on("/", []() {
@@ -1733,6 +1793,7 @@ void setup() {
   });
   server.on("/api/temp", handleTemp);
   server.on("/api/history", handleHistory);
+  server.on("/api/value", handleValue);
   server.on("/api/status", handleStatus);
   server.on("/api/config", HTTP_GET, handleGetConfig);
   server.on("/api/config", HTTP_POST, handleSetConfig);

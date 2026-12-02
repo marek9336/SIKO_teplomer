@@ -59,6 +59,9 @@ Deska natočená USB-C nahoru (RJ45 dole), pravá řada pinů shora:
 | GND | `GND` | 8. |
 
 - Napájení **3V3**, nikdy `VBUS`/`VSYS` (5 V). Modul DHT11 má pull-up na sobě.
+- **PoE**: deska PoE sama neumí – potřebuje **Waveshare PoE Module (B)** nasazený na 6pin lištu u RJ45.
+  Firmware nic nastavovat nemusí (modul jen napájí desku 5 V z Ethernetu, síť jde dál přes RJ45 desky).
+  Switch musí umět PoE (802.3af).
 
 ### ESP32-C3
 - DS18B20: data GPIO4 · NTC: GPIO2 · DHT11: GPIO5 (piny jde přepsat v `secrets.h`)
@@ -91,7 +94,13 @@ po úpravě spusťte `python tools/build_web.py` – přegeneruje `SIKO_teplomer
 4. Commit + push. Teploměry novou verzi najdou samy (nebo tlačítkem „Zkontrolovat teď“).
 
 ## 🔧 API
-- `GET /api/temp` – teplota (+ `humidity` u DHT11) · `GET /api/status` – verze, deska, síť, IP
+Přehled s klikacími adresami je i přímo v zařízení: `/settings` → **🔌 API**.
+
+- `GET /api/value?name=avg15m` – jen číslo jako text (pro Zabbix / monitoring), 503 = zatím nenaměřeno.
+  Hodnoty: `temperature` (jako na stránce), `now`, `avg1m`, `avg5m`, `avg15m`, `avg1h`, `delta1h`,
+  `humidity`, `humidityAvg15m` (DHT11), `uptime`
+- `GET /api/temp` – vše v JSONu: `temperature`, `now`, `avg1m/5m/15m/1h`, `delta1h`, `humidity`, `humidityAvg15m`
+- `GET /api/status` – verze, deska, síť, IP
 - `GET /api/ui`, `POST /api/ui` – vzhled stránky (POST s Basic Auth)
 - `GET /api/update`, `POST /api/update/check|install|config` – aktualizace
 - `GET /api/config/export`, `POST /api/config/import` – záloha nastavení
