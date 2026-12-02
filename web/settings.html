@@ -92,7 +92,25 @@
       <div class="row">
         <label>Komfortní rozsah (°C): maximum</label>
         <input type="number" step="0.1" name="comfortMax">
-        <div class="muted">Podle rozsahu se volí obrázek (zima / OK / horko).</div>
+      </div>
+      <div class="row">
+        <label>Krok stupňů zimy / horka (°C)</label>
+        <div class="colors"><input type="number" step="0.1" min="0.1" max="10" name="stepCold" style="max-width:120px;" title="zima">
+          <input type="number" step="0.1" min="0.1" max="10" name="stepHot" style="max-width:120px;" title="horko"></div>
+        <div class="muted" id="tempLevels">Podle rozsahu se volí obrázek: 3 stupně zimy, OK, 3 stupně horka.</div>
+      </div>
+      <div id="humConfig">
+      <div class="row">
+        <label>Komfortní vlhkost (%): minimum / maximum</label>
+        <div class="colors"><input type="number" step="1" min="0" max="100" name="humMin" style="max-width:120px;">
+          <input type="number" step="1" min="0" max="100" name="humMax" style="max-width:120px;"></div>
+      </div>
+      <div class="row">
+        <label>Krok stupňů sucha / vlhka (%)</label>
+        <input type="number" step="1" min="1" max="50" name="humStep" style="max-width:120px;">
+        <div class="muted" id="humLevels">Obrázky pro vlhkost se použijí, jen když je zadáš ve Vzhled → Obrázky; jinak se vlhkost jen zobrazuje.
+          Když je teplota mimo komfort, má přednost obrázek teploty.</div>
+      </div>
       </div>
       <div class="row">
         <label>Výpočet teploty pro web a API</label>
@@ -162,7 +180,7 @@
       <div class="row"><label>Popisek internetového času</label><input type="text" name="beatsLabel" maxlength="60"></div>
       <div class="row"><label>Počet zobrazených odpočtů</label><input type="number" name="countdownCount" min="1" max="10" step="1"></div>
       <h3>Obrázky podle teploty</h3>
-      <div class="muted">Vlastní odkaz na obrázek (např. z vašeho serveru). Prázdné = výchozí ze složky v „Zdroje dat“.
+      <div class="muted">Vlastní odkaz na obrázek (např. z vašeho serveru). Prázdné = výchozí ze složky v „Zdroje dat“ (u vlhkosti = stav se ignoruje).
         Teploměr obrázky neukládá – prohlížeč si je stáhne přímo z odkazu.</div>
       <div id="uiImgs" class="imgs"></div>
       <h3>Barvy a písmo</h3>
@@ -316,7 +334,9 @@ const UI_LABELS = { customTop:"Vlastní komponenta nahoře", stardate:"Hvězdné
   lunchBeats:"Oběd v beatech", lunch:"Odpočet do oběda", temp:"Teplota", humidity:"Vlhkost (jen DHT11)", delta:"Změna za hodinu",
   meme:"Obrázek podle teploty", btc:"Cena BTC", citace:"Citace", odpocty:"Odpočty událostí", customBottom:"Vlastní komponenta dole" };
 const UI_ORDER = Object.keys(UI_LABELS);  // výchozí pořadí = pořadí na hlavní stránce
-const UI_IMGS = { ok_1:"V pohodě", zima_1:"Zima 1", zima_2:"Zima 2", zima_3:"Zima 3", horko_1:"Horko 1", horko_2:"Horko 2", horko_3:"Horko 3", error:"Chyba čidla" };
+const UI_IMGS = { ok_1:"V pohodě", zima_1:"Zima 1", zima_2:"Zima 2", zima_3:"Zima 3", horko_1:"Horko 1", horko_2:"Horko 2", horko_3:"Horko 3", error:"Chyba čidla",
+  sucho_1:"Sucho 1", sucho_2:"Sucho 2", sucho_3:"Sucho 3", vlhko_1:"Vlhko 1", vlhko_2:"Vlhko 2", vlhko_3:"Vlhko 3" };
+const HUM_IMG = k => /^(sucho|vlhko)_/.test(k);  // vlhkost nemá výchozí obrázky – prázdné = stav se ignoruje
 const uiForm = document.getElementById("uiForm");
 const uiShow = document.getElementById("uiShow");
 let dragLi = null;
@@ -358,13 +378,13 @@ uiShow.addEventListener("drop", e => e.preventDefault());
 let memeBase = "";
 function uiImgPrev(inp){
   const im = document.querySelector('[data-prev="' + inp.dataset.img + '"]');
-  const u = inp.value.trim() || (memeBase ? memeBase + inp.dataset.img + ".png" : "");
+  const u = inp.value.trim() || (memeBase && !HUM_IMG(inp.dataset.img) ? memeBase + inp.dataset.img + ".png" : "");
   im.onerror = () => im.style.visibility = "hidden"; im.onload = () => im.style.visibility = "visible";
   if (im.getAttribute("src") !== u) { if (u) im.src = u; else { im.removeAttribute("src"); im.style.visibility = "hidden"; } }
 }
 fetch("/api/config").then(r => r.json()).then(c => {
   memeBase = c.memeBaseURL || "";
-  document.querySelectorAll("[data-img]").forEach(i => { i.placeholder = memeBase + i.dataset.img + ".png"; uiImgPrev(i); });
+  document.querySelectorAll("[data-img]").forEach(i => { i.placeholder = HUM_IMG(i.dataset.img) ? "nezadáno = vlhkost bez obrázku" : memeBase + i.dataset.img + ".png"; uiImgPrev(i); });
 }).catch(() => {});
 function uiFill(data){
   const c = Object.assign({}, UI_DEFAULTS, (data && data.cfg) || {});
@@ -470,10 +490,27 @@ function refreshConditionalRows(){
   const isNTC = sensorSel && sensorSel.value === "ntc";
   setVisible("#ntcConfig", isNTC);
 
+  setVisible("#humConfig", sensorSel && sensorSel.value === "dht11");
+  levelsText();
   const isCustomAvg = avgSel && avgSel.value === "custom";
   setVisible("#customIntervalRow", isCustomAvg);
 }
 
+function levelsText(){
+  const n = k => Number((document.querySelector('[name="' + k + '"]') || {}).value);
+  const f = x => (Math.round(x * 10) / 10).toLocaleString("cs-CZ");
+  const lo = n("comfortMin"), hi = n("comfortMax"), c = n("stepCold"), h = n("stepHot");
+  if ([lo, hi, c, h].every(Number.isFinite))
+    document.getElementById("tempLevels").textContent = "Stupně: zima 3 < " + f(lo - 2 * c) + " ≤ zima 2 < " + f(lo - c) + " ≤ zima 1 < " + f(lo) +
+      " ≤ OK ≤ " + f(hi) + " < horko 1 ≤ " + f(hi + h) + " < horko 2 ≤ " + f(hi + 2 * h) + " < horko 3 (°C)";
+  const a = n("humMin"), b = n("humMax"), s = n("humStep");
+  if ([a, b, s].every(Number.isFinite))
+    document.getElementById("humLevels").firstChild.textContent = "Stupně: sucho 3 < " + f(a - 2 * s) + " ≤ sucho 2 < " + f(a - s) + " ≤ sucho 1 < " + f(a) +
+      " ≤ OK ≤ " + f(b) + " < vlhko 1 ≤ " + f(b + s) + " < vlhko 2 ≤ " + f(b + 2 * s) + " < vlhko 3 (%). Obrázky pro vlhkost se použijí, jen když je zadáš ve Vzhled → Obrázky; jinak se vlhkost jen zobrazuje. Když je teplota mimo komfort, má přednost obrázek teploty.";
+}
+["comfortMin","comfortMax","stepCold","stepHot","humMin","humMax","humStep"].forEach(k => {
+  const el = document.querySelector('[name="' + k + '"]'); if (el) el.addEventListener("input", levelsText);
+});
 fetch('/api/config').then(r => r.json()).then(cfg => {
   document.querySelectorAll(".cfgForm").forEach(f => { for (let k in cfg) if (f[k] && k !== "adminPass") f[k].value = cfg[k]; });
   refreshConditionalRows();

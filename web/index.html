@@ -155,7 +155,10 @@ async function updateData() {
     }
     if (on("meme")) {
       const m = await fetch("/api/meme").then(r => r.json());
-      const src = (UI.img && m.key && UI.img[m.key]) || m.meme;  // vlastní odkaz z nastavení vzhledu
+      // teplota mimo komfort má přednost; jinak stupeň vlhkosti, ale jen když má zadaný obrázek
+      const img = UI.img || {};
+      const k = (m.key === "ok_1" && m.humKey && img[m.humKey]) ? m.humKey : m.key;
+      const src = img[k] || (k === m.key ? m.meme : "");
       if ($("meme").src !== src) $("meme").src = src;
     }
     bindValues();

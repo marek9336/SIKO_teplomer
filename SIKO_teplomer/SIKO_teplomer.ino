@@ -306,6 +306,8 @@ float temperature = 0.0;
 float calibration = 0.0;
 float comfortMin = 21.0;
 float comfortMax = 24.0;
+float stepCold = 1.0, stepHot = 1.0;   // o kolik °C dál od komfortu je další stupeň zimy / horka
+float humMin = 40.0, humMax = 60.0, humStep = 10.0;  // komfortní vlhkost (%) a krok stupňů sucho / vlhko
 unsigned long lastUpdateTime = 0;
 
 // --- Historie (oprava na 288) ---
@@ -377,13 +379,29 @@ bool requireAuth() {
 const char* selectMemeKey() {
   float temp = getAveragedTemperature();
   if (isnan(temp) || temp <= -999) return "error";
-  if (temp < (comfortMin - 2.0)) return "zima_3";
-  if (temp < (comfortMin - 1.0)) return "zima_2";
+  if (temp < (comfortMin - 2 * stepCold)) return "zima_3";
+  if (temp < (comfortMin - stepCold)) return "zima_2";
   if (temp < comfortMin) return "zima_1";
-  if (temp > (comfortMax + 2.0)) return "horko_3";
-  if (temp > (comfortMax + 1.0)) return "horko_2";
+  if (temp > (comfortMax + 2 * stepHot)) return "horko_3";
+  if (temp > (comfortMax + stepHot)) return "horko_2";
   if (temp > comfortMax) return "horko_1";
   return "ok_1";
+}
+
+float averageHumiditySec(int windowSec);
+// Stupeň vlhkosti (sucho_1..3, vlhko_1..3, ok); "" = bez vlhkoměru / zatím nenaměřeno
+const char* selectHumKey() {
+  if (sensorType != SENSOR_DHT11) return "";
+  float h = averageHumiditySec(60);
+  if (isnan(h)) h = dhtHumidity;
+  if (isnan(h)) return "";
+  if (h < humMin - 2 * humStep) return "sucho_3";
+  if (h < humMin - humStep) return "sucho_2";
+  if (h < humMin) return "sucho_1";
+  if (h > humMax + 2 * humStep) return "vlhko_3";
+  if (h > humMax + humStep) return "vlhko_2";
+  if (h > humMax) return "vlhko_1";
+  return "ok";
 }
 String selectMemeURL() { return memeBaseURL + selectMemeKey() + ".png"; }
 
@@ -506,6 +524,11 @@ void saveSensorConfig() {
   prefs.putFloat("ntc_vref", ntcVRef);
   prefs.putInt("ntc_adcmax", ntcAdcMax);
   prefs.putString("ntc_wiring", ntcWiring);
+  prefs.putFloat("step_cold", stepCold);
+  prefs.putFloat("step_hot", stepHot);
+  prefs.putFloat("hum_min", humMin);
+  prefs.putFloat("hum_max", humMax);
+  prefs.putFloat("hum_step", humStep);
   prefs.end();
 }
 
@@ -518,7 +541,16 @@ void loadSensorConfig() {
   ntcVRef = prefs.getFloat("ntc_vref", DEFAULT_NTC_VREF);
   ntcAdcMax = prefs.getInt("ntc_adcmax", DEFAULT_NTC_ADC_MAX);
   ntcWiring = prefs.getString("ntc_wiring", "pullup");
+  stepCold = prefs.getFloat("step_cold", 1.0);
+  stepHot = prefs.getFloat("step_hot", 1.0);
+  humMin = prefs.getFloat("hum_min", 40.0);
+  humMax = prefs.getFloat("hum_max", 60.0);
+  humStep = prefs.getFloat("hum_step", 10.0);
   prefs.end();
+  if (!(stepCold >= 0.1f && stepCold <= 10.0f)) stepCold = 1.0;
+  if (!(stepHot >= 0.1f && stepHot <= 10.0f)) stepHot = 1.0;
+  if (!(humMin >= 0 && humMax <= 100 && humMin < humMax)) { humMin = 40.0; humMax = 60.0; }
+  if (!(humStep >= 1.0f && humStep <= 50.0f)) humStep = 10.0;
 
   if (ntcSeriesResistor <= 0) ntcSeriesResistor = DEFAULT_NTC_SERIES_RESISTOR;
   if (ntcNominalResistance <= 0) ntcNominalResistance = DEFAULT_NTC_NOMINAL_RESISTANCE;
@@ -758,6 +790,7 @@ void handleMeme() {
   StaticJsonDocument<512> doc;
   doc["meme"] = selectMemeURL();
   doc["key"] = selectMemeKey();
+  doc["humKey"] = selectHumKey();
   String json;
   serializeJson(doc, json);
   server.send(200, "application/json", json);
@@ -802,6 +835,14 @@ void applyMainConfig(JsonDocument& doc) {
     calibration = doc["calibration"] | calibration;
     String type = doc["sensorType"] | sensorTypeName();
     sensorType = sensorTypeFromName(type);
+    float v = doc["stepCold"] | stepCold;
+    if (v >= 0.1f && v <= 10.0f) stepCold = v;
+    v = doc["stepHot"] | stepHot;
+    if (v >= 0.1f && v <= 10.0f) stepHot = v;
+    float hMin = doc["humMin"] | humMin, hMax = doc["humMax"] | humMax;
+    if (hMin >= 0 && hMax <= 100 && hMin < hMax) { humMin = hMin; humMax = hMax; }
+    v = doc["humStep"] | humStep;
+    if (v >= 1.0f && v <= 50.0f) humStep = v;
 
     String newMeme = doc["memeBaseURL"] | memeBaseURL;
     String newCitace = doc["citaceURL"] | citaceURL;
@@ -862,7 +903,7 @@ void applyMainConfig(JsonDocument& doc) {
 void fillMainConfig(JsonObject doc, bool withPass);
 void handleGetConfig() {
   if (!requireAuth()) return;
-  DynamicJsonDocument doc(2048);
+  DynamicJsonDocument doc(3072);
   fillMainConfig(doc.to<JsonObject>(), true);
   String json;
   serializeJson(doc, json);
@@ -872,6 +913,11 @@ void handleGetConfig() {
 void fillMainConfig(JsonObject doc, bool withPass) {
   doc["comfortMin"] = comfortMin;
   doc["comfortMax"] = comfortMax;
+  doc["stepCold"] = stepCold;
+  doc["stepHot"] = stepHot;
+  doc["humMin"] = humMin;
+  doc["humMax"] = humMax;
+  doc["humStep"] = humStep;
   doc["calibration"] = calibration;
   doc["sensorType"] = sensorTypeName();
   doc["memeBaseURL"] = memeBaseURL;

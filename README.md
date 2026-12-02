@@ -12,6 +12,8 @@ Deska se pozná automaticky podle čipu zvoleného v Arduino IDE.
 
 ## 📦 Funkce
 - Měření teploty přes DS18B20, NTC nebo DHT11 (DHT11 i vlhkost)
+- Obrázek podle teploty: komfortní rozsah + vlastní krok stupňů zimy/horka (např. 0,5 °C);
+  u DHT11 i komfortní vlhkost se 3 stupni sucha/vlhka (obrázky vlhkosti jen když je zadáte, teplota má přednost)
 - Dashboard (`/`): hodiny, hvězdné datum, internetový čas, odpočet do oběda, teplota, meme obrázek,
   citace, odpočty událostí, cena BTC – **vše jde zapnout/vypnout v nastavení**
 - **Vzhled stránky** v `/settings`: pořadí komponent (přetažením), vlastní odkazy obrázků, název, ikona, čas oběda, barvy, velikost písma, počet odpočtů,
