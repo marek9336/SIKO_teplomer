@@ -1,18 +1,18 @@
 {
   "boards": {
     "esp32p4-rev1": {
-      "version": "1.2.1",
-      "url": "teplomer-esp32p4-rev1-1.2.1.bin",
-      "size": 1006608,
-      "sha256": "c6d2cd63443391bee4885281d235b025087e7c511485d5a9af954533f9aa0131"
+      "version": "1.2.2",
+      "url": "teplomer-esp32p4-rev1-1.2.2.bin",
+      "size": 1013792,
+      "sha256": "54bf4c861c62cbb671a0e52c24b414b47bfd992d42032effbfc79d8664f060f3"
     },
     "esp32p4": {
-      "version": "1.2.1",
-      "url": "teplomer-esp32p4-1.2.1.bin",
-      "size": 998240,
-      "sha256": "d98939645609ef7a59e6b053faffe62ea4d78bea53a21d6c50a4cca4309818a6"
+      "version": "1.2.2",
+      "url": "teplomer-esp32p4-1.2.2.bin",
+      "size": 1005408,
+      "sha256": "282eb12f0cbd8c1dbf2b2c51d5104771e3fa24336228508a5eaa2c67b607e269"
     }
   },
-  "latest": "1.2.1",
-  "notes": "Jednotné nastavení s navigací, ikonka nové verze na hlavní stránce, Wi-Fi hotspot s captive portálem a hledáním sítí"
+  "latest": "1.2.2",
+  "notes": "API pro monitoring (Zabbix), pořadí komponent, vlastní obrázky, stupně teploty a vlhkosti"
 }

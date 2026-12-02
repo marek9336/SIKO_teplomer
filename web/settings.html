@@ -529,6 +529,9 @@ if (avgModeSelect) avgModeSelect.addEventListener("change", refreshConditionalRo
 document.querySelectorAll(".cfgForm").forEach(f => f.addEventListener("submit", function(e){
   e.preventDefault();
   let data = {}; const form = e.target;
+  const num = k => form[k] ? Number(form[k].value) : NaN;
+  if (num("comfortMin") >= num("comfortMax")) { alert("Komfortní minimum teploty musí být menší než maximum."); return; }
+  if (num("humMin") >= num("humMax")) { alert("Komfortní minimum vlhkosti musí být menší než maximum."); return; }
   for (let i=0; i<form.elements.length; i++) {
     let el = form.elements[i];
     if (!el.name) continue;
