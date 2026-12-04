@@ -39,7 +39,7 @@ btn_y = 17.2;        // boční tlačítka BOOT/RESET (vzdálenost od hrany u RJ
 
 // ---------- komora čidla (DHT11 modul 28 × 12 mm + konektory) ----------
 pod_in = [15, 48, 15];   // vnitřní rozměr komory (š, d, v)
-arm_in = [8, 6];         // průchod kabelů společnou stěnou (š, v)
+arm_in = [12, 11];       // průchod kabelů společnou stěnou (š, v; horní hrana do špičky)
 
 // ---------- obecné ----------
 wall = 2.0;
@@ -126,7 +126,7 @@ module base() {
     translate([-wall - 1, 8, floor_t + 2]) for (i = [0 : 6]) translate([0, i * 8, 0]) slot_x(wall + 2, 4, 5);
     translate([-wall - 1, 8, z_pcb - 7]) for (i = [0 : 6]) translate([0, i * 8, 0]) slot_x(wall + 2, 4, 5);
     // průchod kabelů do komory
-    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) slot_x(wall + 2, arm_in[0], arm_in[1]);
+    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 2]) slot_x(wall + 2, arm_in[0], arm_in[1]);
   }
   // sloupky s kolíčky do montážních děr
   for (h = holes) translate([px + h[0], h[1], floor_t - 0.1]) post(bot_h + 0.1, h[1] < pcb_l / 2);
@@ -139,12 +139,12 @@ module base() {
 // ---------- komora čidla (v rohu u USB-C, společná stěna s krabičkou) ----------
 pod_x = in_w;                                          // levá stěna komory = pravá stěna krabičky
 pod_y = y0 - wall + out_l - (pod_in[1] + 2 * wall);    // konec komory lícuje s koncem krabičky
-hole_y = pod_y + 8;                                    // průchod kabelů u konektorového konce modulu
+hole_y = pod_y + 9;                                    // průchod kabelů u konektorového konce modulu
 module arm_and_pod() {
   difference() {
     translate([pod_x, pod_y, 0]) rbox([pod_in[0] + 2 * wall, pod_in[1] + 2 * wall, floor_t + pod_in[2]]);
     // průchod kabelů společnou stěnou
-    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) slot_x(wall + 2, arm_in[0], arm_in[1]);
+    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 2]) slot_x(wall + 2, arm_in[0], arm_in[1]);
     // dutina komory
     translate([pod_x + wall, pod_y + wall, floor_t]) cube([pod_in[0], pod_in[1], pod_in[2] + 1]);
     // větrání komory: podélné štěrbiny na obou bocích, na konci a mřížka ve dně
