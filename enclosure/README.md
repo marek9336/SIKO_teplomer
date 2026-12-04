@@ -7,6 +7,8 @@
 - **Komora čidla** je přilepená v rohu u USB-C (společná stěna, kabely projdou otvorem v ní), dole u stolu –
   teplo z ESP stoupá nahoru. Ohřev přes stěnu dorovnejte kalibrací v nastavení (Měření → kalibrace).
   Dupont konektory zůstávají – při rozebrání se jen vytáhnou. Víčko komory se zasouvá bokem (nad ním je úchyt víka).
+- Spodek se tiskne bez podpěr: sloupky jsou žebry přichycené ke stěnám, úchyty šroubů mají šikmou podpěru 45°
+  (díra prochází skrz), větrací otvory mají horní hranu do špičky.
 - Víko drží 4 šrouby **M3 × 12** (samořezné do spodku). Víčko komory je nasouvací.
 
 Rozměry: prostor nad deskou 24 mm (PoE Module (B) sahá 19,5 mm + vzduch), pod deskou 25 mm (dupont konektory

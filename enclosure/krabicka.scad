@@ -77,6 +77,11 @@ module rbox(s, r = 1.5) {   // kvádr se zaoblenými svislými hranami
 module shell_outer() { translate([-wall, y0 - wall, 0]) rbox([out_w, out_l, out_h]); }
 module shell_inner() { translate([0, y0, floor_t]) cube([in_w, in_l, out_h]); }
 
+// otvor do stěny s horní hranou do špičky (jako kapka) – tiskne se bez mostu
+module drop_shape(w, h) { polygon([[0, 0], [w, 0], [w, max(0, h - w / 2)], [w / 2, h], [0, max(0, h - w / 2)]]); }
+module slot_x(d, w, h) { rotate([90, 0, 90]) linear_extrude(d) drop_shape(w, h); }                  // skrz stěnu ve směru x
+module slot_y(d, w, h) { translate([0, d, 0]) rotate([90, 0, 0]) linear_extrude(d) drop_shape(w, h); }  // skrz stěnu ve směru y
+
 module slots(n, len, w, pitch) { for (i = [0 : n - 1]) translate([i * pitch, 0, 0]) cube([w, len, 20]); }
 
 // otvory skrz obě části
@@ -89,13 +94,21 @@ module cutouts() {
   for (sx = [-wall - 1, in_w - 1]) translate([sx, btn_y - 2, z_pcb - 4]) cube([wall + 2, 4, 4]);
 }
 
-module ears(h, d, h_pod = 0) {   // úchyty pro šrouby M3 na dlouhých stranách
+module ears(h, d, h_pod = 0, drop = 0, drop_pod = 0) {   // úchyty pro šrouby M3 na dlouhých stranách
   // úchyt vpravo u USB-C je nad komorou čidla: h_pod > 0 ho zkrátí shora dolů (víčko komory se zasune bokem)
+  // drop > 0: šikmá podpěra pod úchytem ke stěně (45°) – tiskne se bez převisu, díra pro šroub prochází skrz
   for (y = [y0 + 8, pcb_l - 8], sx = [-wall - 6, in_w + wall])
-    let(hh = (h_pod > 0 && sx > 0 && y > pcb_l / 2) ? h_pod : h)
+    let(over_pod = h_pod > 0 && sx > 0 && y > pcb_l / 2,
+        hh = over_pod ? h_pod : h,
+        dd = over_pod ? drop_pod : drop,
+        wx = sx < 0 ? 6 : 0)          // místní x stěny
     translate([sx, y - 4, h - hh]) difference() {
-      cube([6, 8, hh]);
-      translate([3 + (sx < 0 ? 0 : 0), 4, -1]) cylinder(d = d, h = hh + 2);
+      union() {
+        cube([6, 8, hh]);
+        if (dd > 0) translate([0, 8, 0]) rotate([90, 0, 0]) linear_extrude(8)
+          polygon([[wx, 0], [6 - wx, 0], [wx, -dd]]);
+      }
+      translate([3, 4, -dd - 1]) cylinder(d = d, h = hh + dd + 2);
     }
 }
 
@@ -104,19 +117,23 @@ module base() {
   difference() {
     union() {
       intersection() { shell_outer(); translate([-50, -50, 0]) cube([200, 200, z_split]); }
-      translate([0, 0, z_split - 8]) ears(8, 2.5, 4);
+      translate([0, 0, z_split - 8]) ears(8, 2.5, 4, 6, 3);   // nad komorou jen mírný klín – víčko komory musí projít pod ním
       arm_and_pod();
     }
     shell_inner();
     cutouts();
     // větrání: nasávání nízko na levé straně (dál od čidla), odvod pod DPS
-    translate([-wall - 1, 8, floor_t + 2]) rotate([0, 0, 0]) for (i = [0 : 6]) translate([0, i * 8, 0]) cube([wall + 2, 4, 5]);
-    translate([-wall - 1, 8, z_pcb - 7]) for (i = [0 : 6]) translate([0, i * 8, 0]) cube([wall + 2, 4, 5]);
+    translate([-wall - 1, 8, floor_t + 2]) for (i = [0 : 6]) translate([0, i * 8, 0]) slot_x(wall + 2, 4, 5);
+    translate([-wall - 1, 8, z_pcb - 7]) for (i = [0 : 6]) translate([0, i * 8, 0]) slot_x(wall + 2, 4, 5);
     // průchod kabelů do komory
-    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) cube([wall + 2, arm_in[0], arm_in[1]]);
+    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) slot_x(wall + 2, arm_in[0], arm_in[1]);
   }
   // sloupky s kolíčky do montážních děr
   for (h = holes) translate([px + h[0], h[1], floor_t - 0.1]) post(bot_h + 0.1, h[1] < pcb_l / 2);
+  // žebra: tlustá část sloupku spojená s boční stěnou (u předních o 2 mm nižší kvůli pinům)
+  for (h = holes) let(front = h[1] < pcb_l / 2, cx = px + h[0], cy = h[1] + (front ? 1.5 : 0),
+                      top = bot_h - (front ? front_thin + 2 : 3), wx = cx < in_w / 2 ? 0 : in_w)
+    translate([min(cx, wx) - (wx > 0 ? 0 : 0.1), cy - 0.8, floor_t - 0.1]) cube([abs(cx - wx) + 0.1, 1.6, top + 0.1]);
 }
 
 // ---------- komora čidla (v rohu u USB-C, společná stěna s krabičkou) ----------
@@ -127,13 +144,13 @@ module arm_and_pod() {
   difference() {
     translate([pod_x, pod_y, 0]) rbox([pod_in[0] + 2 * wall, pod_in[1] + 2 * wall, floor_t + pod_in[2]]);
     // průchod kabelů společnou stěnou
-    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) cube([wall + 2, arm_in[0], arm_in[1]]);
+    translate([in_w - 1, hole_y - arm_in[0] / 2, floor_t + 4]) slot_x(wall + 2, arm_in[0], arm_in[1]);
     // dutina komory
     translate([pod_x + wall, pod_y + wall, floor_t]) cube([pod_in[0], pod_in[1], pod_in[2] + 1]);
     // větrání komory: podélné štěrbiny na obou bocích, na konci a mřížka ve dně
     for (sx = [pod_x + wall + pod_in[0] - 1])   // jen vnější bok (levý je společná stěna)
-      for (i = [0 : 4]) translate([sx, pod_y + 14 + i * 7, floor_t + 3]) cube([wall + 2, 3.5, pod_in[2] - 5]);
-    translate([pod_x + wall + 2, pod_y + pod_in[1] + wall - 1, floor_t + 3]) for (i = [0 : 2]) translate([i * 4, 0, 0]) cube([2.2, wall + 2, pod_in[2] - 5]);
+      for (i = [0 : 4]) translate([sx, pod_y + 14 + i * 7, floor_t + 3]) slot_x(wall + 2, 3.5, pod_in[2] - 5);
+    translate([pod_x + wall + 2, pod_y + pod_in[1] + wall - 1, floor_t + 3]) for (i = [0 : 2]) translate([i * 4, 0, 0]) slot_y(wall + 2, 2.2, pod_in[2] - 5);
     for (i = [0 : 4]) translate([pod_x + wall + 1.5, pod_y + 16 + i * 6.5, -1]) cube([pod_in[0] - 3, 3, floor_t + 2]);
   }
   // lišty pod modul DHT11 (vzduch proudí i pod ním)
