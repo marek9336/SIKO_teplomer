@@ -192,7 +192,9 @@ module lid() { translate([0, 0, out_h]) mirror([0, 0, 1]) lid_raw(); }   // pro 
 module podcap() {
   difference() {
     union() {
-      rbox([pod_in[0] + 2 * wall, pod_in[1] + 2 * wall, 1.6]);
+      // deska jen na šířku vnitřku komory – jedna dlouhá stěna je společná s krabičkou a jde výš;
+      // souměrné, takže víčko jde nasadit oběma směry (leží na koncových stěnách)
+      translate([wall + fit, 0, 0]) rbox([pod_in[0] - 2 * fit, pod_in[1] + 2 * wall, 1.6], 1);
       translate([wall + fit, wall + fit, 1.5]) difference() {
         cube([pod_in[0] - 2 * fit, pod_in[1] - 2 * fit, 2.5]);
         translate([1.2, 1.2, -1]) cube([pod_in[0] - 2 * fit - 2.4, pod_in[1] - 2 * fit - 2.4, 5]);
