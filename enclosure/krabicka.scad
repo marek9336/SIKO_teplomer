@@ -47,6 +47,7 @@ floor_t = 2.0;
 clr = 0.6;           // vůle kolem DPS
 side_room = 2.4;     // místo po stranách DPS (PoE modul může být širší)
 fit = 0.25;          // vůle mezi víkem a spodkem
+lip_band = 1.6;      // pás, kterým je vodicí lem víka přichycený ke stěně
 $fn = 40;
 
 // ---------- odvozené rozměry ----------
@@ -167,13 +168,13 @@ module lid_raw() {
     union() {
       intersection() { shell_outer(); translate([-50, -50, z_split]) cube([200, 200, 100]); }
       translate([0, 0, z_split]) ears(4, 3.4, up = 6);
-      // vodicí lem uvnitř spodku
-      translate([fit, y0 + fit, z_split - 3]) difference() {
-        cube([in_w - 2 * fit, in_l - 2 * fit, 3.01]);
-        translate([1.2, 1.2, -1]) cube([in_w - 2 * fit - 2.4, in_l - 2 * fit - 2.4, 5]);
-      }
+      // vodicí lem uvnitř spodku – nahoře přechází v pás 1,6 mm spojený se stěnou víka (jinak by visel ve vzduchu)
+      translate([fit, y0 + fit, z_split - 3]) cube([in_w - 2 * fit, in_l - 2 * fit, 3.01]);
+      translate([0, y0, z_split - 0.01]) cube([in_w, in_l, lip_band + 0.01]);
     }
-    translate([0, y0, z_split - 0.01]) cube([in_w, in_l, out_h - wall - z_split + 0.01]);
+    // vnitřek víka nad pásem + vnitřek lemu a pásu
+    translate([0, y0, z_split + lip_band]) cube([in_w, in_l, out_h - wall - z_split - lip_band]);
+    translate([fit + 1.2, y0 + fit + 1.2, z_split - 3.1]) cube([in_w - 2 * fit - 2.4, in_l - 2 * fit - 2.4, lip_band + 3.2]);
     cutouts();
     // RJ45 / USB vedou i lemem
     // větrání nahoře – teplo odchází vzhůru, pryč od čidla
