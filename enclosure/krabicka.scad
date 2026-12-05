@@ -94,9 +94,10 @@ module cutouts() {
   for (sx = [-wall - 1, in_w - 1]) translate([sx, btn_y - 2, z_pcb - 4]) cube([wall + 2, 4, 4]);
 }
 
-module ears(h, d, h_pod = 0, drop = 0, drop_pod = 0) {   // úchyty pro šrouby M3 na dlouhých stranách
+module ears(h, d, h_pod = 0, drop = 0, drop_pod = 0, up = 0, head_d = 6.5) {   // úchyty pro šrouby M3 na dlouhých stranách
   // úchyt vpravo u USB-C je nad komorou čidla: h_pod > 0 ho zkrátí shora dolů (víčko komory se zasune bokem)
   // drop > 0: šikmá podpěra pod úchytem ke stěně (45°) – tiskne se bez převisu, díra pro šroub prochází skrz
+  // up > 0: totéž nad úchytem (víko se tiskne vzhůru nohama), s dírou pro hlavu šroubu až na úchyt
   for (y = [y0 + 8, pcb_l - 8], sx = [-wall - 6, in_w + wall])
     let(over_pod = h_pod > 0 && sx > 0 && y > pcb_l / 2,
         hh = over_pod ? h_pod : h,
@@ -107,8 +108,11 @@ module ears(h, d, h_pod = 0, drop = 0, drop_pod = 0) {   // úchyty pro šrouby 
         cube([6, 8, hh]);
         if (dd > 0) translate([0, 8, 0]) rotate([90, 0, 0]) linear_extrude(8)
           polygon([[wx, 0], [6 - wx, 0], [wx, -dd]]);
+        if (up > 0) translate([0, 8, 0]) rotate([90, 0, 0]) linear_extrude(8)
+          polygon([[wx, hh], [6 - wx, hh], [wx, hh + up]]);
       }
       translate([3, 4, -dd - 1]) cylinder(d = d, h = hh + dd + 2);
+      if (up > 0) translate([3, 4, hh]) cylinder(d = head_d, h = up + 1);
     }
 }
 
@@ -162,7 +166,7 @@ module lid_raw() {
   difference() {
     union() {
       intersection() { shell_outer(); translate([-50, -50, z_split]) cube([200, 200, 100]); }
-      translate([0, 0, z_split]) ears(4, 3.4);
+      translate([0, 0, z_split]) ears(4, 3.4, up = 6);
       // vodicí lem uvnitř spodku
       translate([fit, y0 + fit, z_split - 3]) difference() {
         cube([in_w - 2 * fit, in_l - 2 * fit, 3.01]);
