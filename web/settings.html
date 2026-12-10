@@ -58,11 +58,11 @@
 <div class="wrap">
   <header>
     <h1><a href='/'>🐥</a> Nastavení teploměru</h1>
-    <div class="version">Verze firmware: <strong id="fwVersion">1.2.2</strong><a id="updBadge" href="#sec-update">⬆️ nová verze</a></div>
+    <div class="version">Verze firmware: <strong id="fwVersion">1.2.3</strong><a id="updBadge" href="#sec-update">⬆️ nová verze</a></div>
   </header>
   <nav>
     <a href="#sec-measure">🌡️ Měření</a><a href="#sec-data">🔗 Zdroje dat</a><a href="#sec-ui">🎨 Vzhled</a>
-    <a href="#sec-wifi" id="navWifi" style="display:none;">📶 Wi-Fi</a><a href="#sec-security">🔐 Zabezpečení</a>
+    <a href="#sec-net">🌐 Síť</a><a href="#sec-wifi" id="navWifi" style="display:none;">📶 Wi-Fi</a><a href="#sec-security">🔐 Zabezpečení</a>
     <a href="#sec-update">⬆️ Aktualizace</a><a href="#sec-backup">💾 Záloha</a><a href="#sec-api">🔌 API</a>
   </nav>
 
@@ -201,6 +201,16 @@
     </form>
   </section>
 
+  <section class="card" id="sec-net">
+    <h2>🌐 Síť</h2>
+    <p class="lead">Hostname je jméno, pod kterým teploměr uvidíte v routeru / DHCP (a v DNS, pokud ho router registruje). Ukládá se jen v zařízení – ne do zálohy, aby dva kusy neměly stejné jméno. Projeví se po restartu.</p>
+    <div class="info" id="netInfo">Načítám…</div>
+    <form id="netForm">
+      <div class="row"><label>Hostname</label><input type="text" name="hostname" maxlength="32" pattern="[A-Za-z0-9_]([A-Za-z0-9_\-]{0,30}[A-Za-z0-9_])?" title="1–32 znaků: písmena bez diakritiky, číslice, - a _ (nezačíná ani nekončí pomlčkou)"><div class="muted" id="netDefault">Prázdné = výchozí. Doporučeno jen písmena, číslice a pomlčka (např. teplomer-serverovna).</div></div>
+      <div class="actions"><button type="submit">💾 Uložit a restartovat</button></div>
+    </form>
+  </section>
+
   <section class="card" id="sec-wifi" style="display:none;">
     <h2>📶 Wi-Fi</h2>
     <p class="lead">Údaje se ukládají jen v zařízení (ne do firmware ani zálohy). Když Wi-Fi není zadaná nebo se nepřipojí, teploměr vytvoří hotspot „Teplomer-Setup-xxxx“ (heslo <code>teplomer</code>) – po připojení se otevře tato stránka (případně http://192.168.4.1/settings).</p>
@@ -289,7 +299,7 @@ function apiRender(b){
    ["delta1h","změna teploty za poslední hodinu"],["humidity","vlhkost % (jen DHT11)"],["humidityAvg15m","vlhkost – průměr 15 min (DHT11)"],
    ["uptime","doba běhu v sekundách"]].forEach(r => q("apiValues").insertAdjacentHTML("beforeend",
      "<tr><td><code>" + r[0] + "</code></td><td>" + r[1] + "</td><td>" + a(b + "/api/value?name=" + r[0]) + "</td></tr>"));
-  [["/api/temp","teplota: now, avg1m/5m/15m/1h, delta1h, vlhkost, chyby čidla"],["/api/status","verze firmware, deska, síť, IP, MAC, uptime, stav aktualizace"],
+  [["/api/temp","teplota: now, avg1m/5m/15m/1h, delta1h, vlhkost, chyby čidla"],["/api/status","verze firmware, deska, síť, IP, MAC, hostname, uptime, stav aktualizace"],
    ["/api/history","teplota po 5 s za posledních 24 min (pole, nejstarší první)"]].forEach(r => q("apiJson").insertAdjacentHTML("beforeend",
      "<tr><td>" + a(b + r[0]) + "</td><td>" + r[1] + "</td></tr>"));
   q("apiZabbix").textContent = "Teplota 15 min:   " + b + "/api/value?name=avg15m\nTeplota aktuální: " + b + "/api/value?name=now\nVlhkost:          " + b + "/api/value?name=humidity";
@@ -299,6 +309,21 @@ apiRender(location.origin);
 fetch("/api/status").then(r => r.json()).then(s => {
   if (s.ip && s.ip !== "0.0.0.0") { document.getElementById("apiValues").innerHTML = ""; document.getElementById("apiJson").innerHTML = ""; apiRender("http://" + s.ip); }
 }).catch(() => {});
+fetch("/api/status").then(r => r.json()).then(s => {
+  const f = document.getElementById("netForm");
+  f.hostname.value = s.hostname || "";
+  if (s.hostnameDefault) f.hostname.placeholder = s.hostnameDefault;
+  document.getElementById("netInfo").textContent = "Hostname: " + (s.hostname || "?") + " · IP: " + (s.ip || "?") + " · MAC: " + (s.mac || "?")
+    + (s.network === "ethernet" ? " · Ethernet" + (s.linkSpeedMbps ? " " + s.linkSpeedMbps + " Mb/s" : "") : " · Wi-Fi");
+  if (s.hostnameDefault) document.getElementById("netDefault").textContent = "Prázdné = výchozí (" + s.hostnameDefault + "). Doporučeno jen písmena, číslice a pomlčka (např. teplomer-serverovna).";
+}).catch(() => { document.getElementById("netInfo").textContent = "Stav se nepodařilo načíst."; });
+document.getElementById("netForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const h = e.target.hostname.value.trim();
+  if (!confirm("Uložit hostname „" + (h || "výchozí") + "“ a restartovat teploměr?")) return;
+  fetch("/api/hostname", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({ hostname: h }) })
+    .then(r => r.json()).then(j => alert(j.message || j.error || "OK")).catch(() => alert("Uložení selhalo."));
+});
 fetch("/api/status").then(r => r.json()).then(s => {
   if (s.network !== "wifi") return;  // ESP32-P4-ETH: Wi-Fi nemá
   document.getElementById("sec-wifi").style.display = "block";

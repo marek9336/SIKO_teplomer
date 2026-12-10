@@ -22,6 +22,7 @@ Deska se pozná automaticky podle čipu zvoleného v Arduino IDE.
   kontrola SHA-256 a typu čipu. Nastavení zařízení se aktualizací nemění.
 - **Záloha nastavení**: stažení do `.json` a obnova (bez hesel)
 - OTA nahrání `.bin` ručně přes `/settings` – binárku pro jiný čip zařízení odmítne
+- Vlastní **hostname** (nastavení → 🌐 Síť), aby šly kusy v routeru rozlišit
 - Basic Auth pro nastavení a zápisové endpointy
 
 ## 🍴 Vlastní kopie (fork) pro váš tým
@@ -102,7 +103,8 @@ Přehled s klikacími adresami je i přímo v zařízení: `/settings` → **�
   Hodnoty: `temperature` (jako na stránce), `now`, `avg1m`, `avg5m`, `avg15m`, `avg1h`, `delta1h`,
   `humidity`, `humidityAvg15m` (DHT11), `uptime`
 - `GET /api/temp` – vše v JSONu: `temperature`, `now`, `avg1m/5m/15m/1h`, `delta1h`, `humidity`, `humidityAvg15m`
-- `GET /api/status` – verze, deska, síť, IP
+- `GET /api/status` – verze, deska, síť, IP, MAC, hostname
+- `POST /api/hostname` – `{"hostname":"teplomer-1"}` změní hostname a restartuje (prázdné = výchozí)
 - `GET /api/ui`, `POST /api/ui` – vzhled stránky (POST s Basic Auth)
 - `GET /api/update`, `POST /api/update/check|install|config` – aktualizace
 - `GET /api/config/export`, `POST /api/config/import` – záloha nastavení

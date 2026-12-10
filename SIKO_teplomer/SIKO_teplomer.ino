@@ -61,7 +61,7 @@ typedef WiFiClient PlainClient;
 #include <esp_err.h>
 #include <Preferences.h>
 
-#define FW_VERSION "1.2.2"
+#define FW_VERSION "1.2.3"
 #if BOARD_HAS_ETH
 #define FW_BUILD_TARGET "esp32:esp32:esp32p4"
 #else
@@ -345,6 +345,7 @@ String otaTargetLabel = "";
 String otaRunningLabel = "";
 Preferences prefs;
 String webAdminUser = String(WEB_ADMIN_USER);
+String deviceHostname = DEVICE_HOSTNAME;   // z NVS (netcfg/host), mění se v nastavení → Síť
 String webAdminPass = String(WEB_ADMIN_PASS);
 
 float getAveragedTemperature();
@@ -359,6 +360,51 @@ float getDelta1h();
 String otaErrorToString(esp_err_t err) {
   if (err == ESP_OK) return "OK";
   return String(esp_err_to_name(err));
+}
+
+// Hostname: 1–32 znaků, písmena bez diakritiky, číslice, '-' a '_', nezačíná ani nekončí pomlčkou
+bool validHostname(const String& h) {
+  if (h.length() < 1 || h.length() > 32 || h[0] == '-' || h[h.length() - 1] == '-') return false;
+  for (size_t i = 0; i < h.length(); i++) {
+    char c = h[i];
+    if (!isalnum((unsigned char)c) && c != '-' && c != '_') return false;
+  }
+  return true;
+}
+
+void loadHostname() {
+  if (!prefs.begin("netcfg", true)) return;
+  String h = prefs.getString("host", "");
+  prefs.end();
+  if (validHostname(h)) deviceHostname = h;
+}
+
+bool requireAuth();
+
+// POST /api/hostname {"hostname":"…"} – prázdné = výchozí; uloží a restartuje (DHCP ho pošle routeru při připojení)
+void handleHostnamePost() {
+  if (!requireAuth()) return;
+  DynamicJsonDocument doc(256);
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(400, "application/json", "{\"error\":\"Bad JSON\"}");
+    return;
+  }
+  String h = doc["hostname"] | "";
+  h.trim();
+  if (h.length() == 0) h = DEVICE_HOSTNAME;
+  if (!validHostname(h)) {
+    server.send(400, "application/json", "{\"error\":\"Neplatný hostname: 1–32 znaků, jen písmena bez diakritiky, číslice, - a _\"}");
+    return;
+  }
+  if (prefs.begin("netcfg", false)) {
+    if (h == DEVICE_HOSTNAME) prefs.remove("host");
+    else prefs.putString("host", h);
+    prefs.end();
+  }
+  deviceHostname = h;
+  server.send(200, "application/json", "{\"status\":\"saved\",\"message\":\"Uloženo, restartuji\"}");
+  delay(500);
+  ESP.restart();
 }
 
 bool requireAuth() {
@@ -757,11 +803,13 @@ void handleHistory() {
 }
 
 void handleStatus() {
-  StaticJsonDocument<512> doc;
+  StaticJsonDocument<640> doc;
   doc["uptime"] = millis() / 1000;
   doc["version"] = FW_VERSION;
   doc["buildTarget"] = FW_BUILD_TARGET;
   doc["board"] = BOARD_NAME;
+  doc["hostname"] = deviceHostname;
+  doc["hostnameDefault"] = DEVICE_HOSTNAME;
 #if BOARD_HAS_ETH
   doc["network"] = "ethernet";
   doc["ip"] = ETH.localIP().toString();
@@ -1642,7 +1690,7 @@ void connectWifi() {
   }
 #endif
   WiFi.mode(WIFI_STA);
-  WiFi.setHostname(DEVICE_HOSTNAME);
+  WiFi.setHostname(deviceHostname.c_str());
   wifi_config_t stored;
   bool hasStored = esp_wifi_get_config(WIFI_IF_STA, &stored) == ESP_OK && stored.sta.ssid[0] != 0;
   if (wifiSsid.length() == 0 && !hasStored) {
@@ -1731,7 +1779,7 @@ void handleWifiPost() {
 void onNetEvent(arduino_event_id_t event) {
   switch (event) {
     case ARDUINO_EVENT_ETH_START:
-      ETH.setHostname(DEVICE_HOSTNAME);
+      ETH.setHostname(deviceHostname.c_str());
       break;
     case ARDUINO_EVENT_ETH_CONNECTED:
       Serial.println("[ETH] Kabel připojen");
@@ -1764,6 +1812,7 @@ void setup() {
   loadURLConfig();
   loadAuthConfig();
   loadSensorConfig();
+  loadHostname();
   loadUiConfig();
   loadUpdateConfig();
   readTemperature();
@@ -1787,7 +1836,7 @@ void setup() {
   Serial.print("ESP MAC adresa: ");
   Serial.println(ETH.macAddress());
   Serial.print("ESP hostname: ");
-  Serial.println(DEVICE_HOSTNAME);
+  Serial.println(deviceHostname);
   Serial.print("ComfortMin: ");
   Serial.println(comfortMin);
   Serial.print("ComfortMax: ");
@@ -1831,6 +1880,7 @@ void setup() {
   server.on("/api/history", handleHistory);
   server.on("/api/value", handleValue);
   server.on("/api/status", handleStatus);
+  server.on("/api/hostname", HTTP_POST, handleHostnamePost);
   server.on("/api/config", HTTP_GET, handleGetConfig);
   server.on("/api/config", HTTP_POST, handleSetConfig);
   server.on("/api/clearhistory", HTTP_POST, handleClearHistory);
