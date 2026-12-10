@@ -1,18 +1,18 @@
 {
   "boards": {
     "esp32p4-rev1": {
-      "version": "1.2.2",
-      "url": "teplomer-esp32p4-rev1-1.2.2.bin",
-      "size": 1013792,
-      "sha256": "54bf4c861c62cbb671a0e52c24b414b47bfd992d42032effbfc79d8664f060f3"
+      "version": "1.2.3",
+      "url": "teplomer-esp32p4-rev1-1.2.3.bin",
+      "size": 1015920,
+      "sha256": "51fb6f19e769b5dd1e381d8baa09eb27f7914bac51e863524a7e365b5003cd46"
     },
     "esp32p4": {
-      "version": "1.2.2",
-      "url": "teplomer-esp32p4-1.2.2.bin",
-      "size": 1005408,
-      "sha256": "282eb12f0cbd8c1dbf2b2c51d5104771e3fa24336228508a5eaa2c67b607e269"
+      "version": "1.2.3",
+      "url": "teplomer-esp32p4-1.2.3.bin",
+      "size": 1007536,
+      "sha256": "380d60cc2294b9323a0b02f3fa06af56a252dd3df66c944491c8d0669c85e60a"
     }
   },
-  "latest": "1.2.2",
-  "notes": "API pro monitoring (Zabbix), pořadí komponent, vlastní obrázky, stupně teploty a vlhkosti"
+  "latest": "1.2.3",
+  "notes": "Nastavitelný hostname (Nastavení → Síť)"
 }
